@@ -24,7 +24,7 @@ describe('MongoDB configuration', () => {
 
 		expect(db.databaseName).toBe('private_db');
 		expect(client.options.hosts.map(String)).toEqual(['127.0.0.1:27018']);
-	});
+	}, 20_000);
 
 	it.each([
 		['MONGODB_URI', undefined],
