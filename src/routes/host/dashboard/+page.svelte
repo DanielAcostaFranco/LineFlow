@@ -84,7 +84,7 @@
         {:else}
           <div class="grid gap-4 sm:grid-cols-2">
             {#each view.queues as queue (queue.id)}
-              <HostQueueCard {queue} onmanage={(q) => (status = `Queue management for ${q.name} arrives in a later card.`)} />
+              <HostQueueCard {queue} />
             {/each}
           </div>
         {/if}

@@ -4,6 +4,7 @@
   import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
   import ConnectionStatus from '#lib/components/ConnectionStatus.svelte';
   import QueueTicket from '#lib/components/QueueTicket.svelte';
+  import ShareQueueButton from '#lib/components/ShareQueueButton.svelte';
   import { activeTicket } from '#lib/active-ticket.svelte.ts';
   import { advance, announcements, withStatus, type Connection } from '#lib/mock-ticket-updates.ts';
   import type { QueueTicket as Ticket } from '#lib/queue.ts';
@@ -13,7 +14,6 @@
   let connection = $state<Connection>('online');
   let lastUpdated = $state(new Date());
   let announcement = $state('');
-  let shareMessage = $state('');
   let leaveDialog: ConfirmDialog;
   let heading: HTMLHeadingElement;
 
@@ -36,17 +36,6 @@
     heading.focus();
   }
 
-  async function share() {
-    if (!active) return;
-    // Entry point only: the full sharing UI belongs to the sharing feature card.
-    const url = new URL(resolve('/join/[code]', { code: active.queue.id }), location.origin).href;
-    try {
-      if (navigator.share) await navigator.share({ title: active.queue.name, url });
-      else { await navigator.clipboard.writeText(url); shareMessage = 'Queue link copied.'; }
-    } catch {
-      shareMessage = 'Couldn’t share. Copy this link: ' + url;
-    }
-  }
 </script>
 <svelte:head><title>Your ticket | LineFlow</title></svelte:head>
 <section class="mx-auto max-w-md space-y-4">
@@ -64,9 +53,8 @@
         <a href={resolve('/join/[code]', { code: active.queue.id })}
           class="inline-flex min-h-11 items-center rounded-control bg-action px-4 font-medium text-white">Join again</a>
       {/if}
-      <Button variant="secondary" onclick={share}>Share queue</Button>
+      <ShareQueueButton queueId={active.queue.id} queueName={active.queue.name} />
     </div>
-    {#if shareMessage}<p role="status" class="text-sm text-muted">{shareMessage}</p>{/if}
 
     <details class="rounded-control border border-dashed border-line bg-white p-4 text-sm">
       <summary class="cursor-pointer font-medium">Demo controls (mock data)</summary>
