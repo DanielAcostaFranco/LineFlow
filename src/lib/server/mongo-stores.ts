@@ -1,0 +1,237 @@
+import { MongoServerError, ObjectId, type Collection, type Db, type Document } from 'mongodb';
+import type { UserRole } from './schemas/user';
+import { QueueError, type EntryCounts, type QueueEntry, type QueueRecord, type QueueRepository } from './queue-domain';
+import type {
+  DirectoryUser, InvitationRecord, MemberRecord, OrganizationRecord, OrganizationRepository, UserDirectory
+} from './organization-domain';
+
+/**
+ * MongoDB implementations of the domain repositories.
+ * Our own collections use string UUID `_id`s; records expose them as `id`.
+ */
+
+type Stored<T extends { id: string }> = Omit<T, 'id'> & { _id: string };
+
+export const COLLECTIONS = {
+  organizations: 'organizations',
+  members: 'organizationMembers',
+  invitations: 'invitations',
+  queues: 'queues',
+  entries: 'queueEntries',
+  /** Owned by better-auth. */
+  users: 'user'
+} as const;
+
+function toDoc<T extends { id: string }>(record: T): Stored<T> {
+  const { id, ...rest } = record;
+  return { _id: id, ...rest } as Stored<T>;
+}
+
+function fromDoc<T extends { id: string }>(doc: Stored<T> | null): T | null {
+  if (!doc) return null;
+  const { _id, ...rest } = doc;
+  return { id: _id, ...rest } as unknown as T;
+}
+
+function fromDocs<T extends { id: string }>(docs: Stored<T>[]): T[] {
+  return docs.map((doc) => fromDoc<T>(doc)!);
+}
+
+const isDuplicateKey = (error: unknown) => error instanceof MongoServerError && error.code === 11000;
+
+// ---------------------------------------------------------------------------
+// Queues and entries
+// ---------------------------------------------------------------------------
+
+/**
+ * Active entries carry `activeKey = "<queueId>:<customerId>"`, backed by a unique partial
+ * index, so the database itself prevents two active tickets for one customer in one queue.
+ */
+type StoredEntry = Stored<QueueEntry> & { activeKey?: string };
+
+function entryToDoc(entry: QueueEntry): StoredEntry {
+  const doc: StoredEntry = toDoc(entry);
+  if (entry.status === 'waiting' || entry.status === 'called') doc.activeKey = `${entry.queueId}:${entry.customerId}`;
+  return doc;
+}
+
+function entryFromDoc(doc: StoredEntry | null): QueueEntry | null {
+  if (!doc) return null;
+  const { activeKey: _activeKey, ...rest } = doc;
+  return fromDoc<QueueEntry>(rest);
+}
+
+export function createMongoQueueRepository(db: Db): QueueRepository {
+  const queues = db.collection<Stored<QueueRecord>>(COLLECTIONS.queues);
+  const entries = db.collection<StoredEntry>(COLLECTIONS.entries);
+
+  return {
+    async createQueue(queue) { await queues.insertOne(toDoc(queue)); },
+    async getQueue(id) { return fromDoc<QueueRecord>(await queues.findOne({ _id: id })); },
+    async updateQueue(queue) { await queues.replaceOne({ _id: queue.id }, toDoc(queue)); },
+    async listQueuesForOrganization(organizationId) {
+      return fromDocs<QueueRecord>(await queues.find({ organizationId }).sort({ createdAt: 1 }).toArray());
+    },
+    async listQueuesForHost(organizationId, userId) {
+      return fromDocs<QueueRecord>(await queues.find({ organizationId, hostIds: userId }).sort({ createdAt: 1 }).toArray());
+    },
+    async listPublicQueues() {
+      return fromDocs<QueueRecord>(await queues.find({ visibility: 'public', status: { $ne: 'closed' } }).sort({ name: 1 }).toArray());
+    },
+    async removeHostFromQueues(organizationId, userId) {
+      await queues.updateMany({ organizationId, hostIds: userId }, { $pull: { hostIds: userId }, $set: { updatedAt: new Date().toISOString() } });
+    },
+    async claimTicketNumber(queueId, day) {
+      // Pipeline update keeps the read-and-increment atomic, including the daily reset.
+      const before = await queues.findOneAndUpdate(
+        { _id: queueId },
+        [{
+          $set: {
+            nextTicketNumber: { $cond: [{ $eq: ['$ticketDay', day] }, { $add: ['$nextTicketNumber', 1] }, 2] },
+            ticketDay: day,
+            updatedAt: new Date().toISOString()
+          }
+        }],
+        { returnDocument: 'before' }
+      );
+      if (!before) throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
+      return before.ticketDay === day ? before.nextTicketNumber : 1;
+    },
+    async countActiveEntries(queueIds) {
+      const result: Record<string, EntryCounts> = {};
+      if (queueIds.length === 0) return result;
+      const rows = await entries.aggregate<{ _id: { queueId: string; status: 'waiting' | 'called' }; count: number }>([
+        { $match: { queueId: { $in: queueIds }, status: { $in: ['waiting', 'called'] } } },
+        { $group: { _id: { queueId: '$queueId', status: '$status' }, count: { $sum: 1 } } }
+      ]).toArray();
+      for (const row of rows) {
+        result[row._id.queueId] ??= { waiting: 0, called: 0 };
+        result[row._id.queueId][row._id.status] = row.count;
+      }
+      return result;
+    },
+    async listEntries(queueId) {
+      return (await entries.find({ queueId }).sort({ joinedAt: 1 }).toArray()).map((doc) => entryFromDoc(doc)!);
+    },
+    async getEntry(id) { return entryFromDoc(await entries.findOne({ _id: id })); },
+    async createEntry(entry) {
+      try {
+        await entries.insertOne(entryToDoc(entry));
+      } catch (error) {
+        if (isDuplicateKey(error)) throw new QueueError(409, 'ALREADY_JOINED', 'You already have an active ticket in this queue.');
+        throw error;
+      }
+    },
+    async updateEntry(entry) { await entries.replaceOne({ _id: entry.id }, entryToDoc(entry)); },
+    async listActiveEntriesForCustomer(customerId) {
+      return (await entries.find({ customerId, status: { $in: ['waiting', 'called'] } }).toArray()).map((doc) => entryFromDoc(doc)!);
+    },
+    async findActiveEntry(queueId, customerId) {
+      return entryFromDoc(await entries.findOne({ activeKey: `${queueId}:${customerId}` }));
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Organizations, members, invitations
+// ---------------------------------------------------------------------------
+
+export function createMongoOrganizationRepository(db: Db): OrganizationRepository {
+  const organizations = db.collection<Stored<OrganizationRecord>>(COLLECTIONS.organizations);
+  const members = db.collection<Stored<MemberRecord>>(COLLECTIONS.members);
+  const invitations = db.collection<Stored<InvitationRecord>>(COLLECTIONS.invitations);
+
+  return {
+    async createOrganization(organization) {
+      // publicCode is random; retry on the (unlikely) collision.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await organizations.insertOne(toDoc(organization));
+          return;
+        } catch (error) {
+          if (!isDuplicateKey(error) || attempt >= 4) throw error;
+          organization.publicCode = organization.publicCode.slice(1) + String.fromCharCode(65 + Math.floor(Math.random() * 26));
+        }
+      }
+    },
+    async getOrganization(id) { return fromDoc<OrganizationRecord>(await organizations.findOne({ _id: id })); },
+    async updateOrganization(organization) { await organizations.replaceOne({ _id: organization.id }, toDoc(organization)); },
+    async createMember(member) {
+      try {
+        await members.insertOne(toDoc(member));
+      } catch (error) {
+        if (isDuplicateKey(error)) throw new QueueError(409, 'ALREADY_IN_ORGANIZATION', 'That person already belongs to an organization.');
+        throw error;
+      }
+    },
+    async updateMember(member) { await members.replaceOne({ _id: member.id }, toDoc(member)); },
+    async getActiveMembership(userId) { return fromDoc<MemberRecord>(await members.findOne({ userId, status: 'active' })); },
+    async listActiveMembers(organizationId) {
+      return fromDocs<MemberRecord>(await members.find({ organizationId, status: 'active' }).sort({ createdAt: 1 }).toArray());
+    },
+    async createInvitation(invitation) { await invitations.insertOne(toDoc(invitation)); },
+    async updateInvitation(invitation) { await invitations.replaceOne({ _id: invitation.id }, toDoc(invitation)); },
+    async getInvitation(id) { return fromDoc<InvitationRecord>(await invitations.findOne({ _id: id })); },
+    async findInvitationByTokenHash(tokenHash) { return fromDoc<InvitationRecord>(await invitations.findOne({ tokenHash })); },
+    async listPendingInvitations(organizationId) {
+      return fromDocs<InvitationRecord>(await invitations.find({ organizationId, status: 'pending' }).sort({ createdAt: -1 }).toArray());
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Users (better-auth's `user` collection, ObjectId `_id`)
+// ---------------------------------------------------------------------------
+
+type AuthUserDoc = Document & { _id: ObjectId; name: string; email: string; role?: UserRole };
+
+function toDirectoryUser(doc: AuthUserDoc | null): DirectoryUser | null {
+  if (!doc) return null;
+  return { id: doc._id.toHexString(), name: doc.name, email: doc.email, role: doc.role ?? 'customer' };
+}
+
+function objectId(id: string): ObjectId | null {
+  return ObjectId.isValid(id) ? new ObjectId(id) : null;
+}
+
+export function createMongoUserDirectory(db: Db): UserDirectory {
+  const users: Collection<AuthUserDoc> = db.collection<AuthUserDoc>(COLLECTIONS.users);
+  return {
+    async findByEmail(email) { return toDirectoryUser(await users.findOne({ email: email.trim().toLowerCase() })); },
+    async findById(id) {
+      const _id = objectId(id);
+      return _id ? toDirectoryUser(await users.findOne({ _id })) : null;
+    },
+    async setRole(userId, role) {
+      const _id = objectId(userId);
+      if (!_id) throw new QueueError(404, 'USER_NOT_FOUND', 'User not found.');
+      await users.updateOne({ _id }, { $set: { role, updatedAt: new Date() } });
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Indexes
+// ---------------------------------------------------------------------------
+
+export async function ensureIndexes(db: Db): Promise<void> {
+  await Promise.all([
+    db.collection(COLLECTIONS.organizations).createIndex({ publicCode: 1 }, { name: 'organizations_public_code', unique: true }),
+    db.collection(COLLECTIONS.members).createIndex(
+      { userId: 1 },
+      { name: 'members_one_active_org_per_user', unique: true, partialFilterExpression: { status: 'active' } }
+    ),
+    db.collection(COLLECTIONS.members).createIndex({ organizationId: 1, status: 1 }, { name: 'members_org_status' }),
+    db.collection(COLLECTIONS.invitations).createIndex({ tokenHash: 1 }, { name: 'invitations_token_hash', unique: true }),
+    db.collection(COLLECTIONS.invitations).createIndex({ organizationId: 1, status: 1 }, { name: 'invitations_org_status' }),
+    db.collection(COLLECTIONS.queues).createIndex({ organizationId: 1, status: 1 }, { name: 'queues_org_status' }),
+    db.collection(COLLECTIONS.queues).createIndex({ organizationId: 1, hostIds: 1 }, { name: 'queues_org_hosts' }),
+    db.collection(COLLECTIONS.queues).createIndex({ visibility: 1, status: 1 }, { name: 'queues_visibility_status' }),
+    db.collection(COLLECTIONS.entries).createIndex({ queueId: 1, status: 1, joinedAt: 1 }, { name: 'queue_entries_queue_status_joined_at' }),
+    db.collection(COLLECTIONS.entries).createIndex({ customerId: 1, status: 1 }, { name: 'queue_entries_customer_status' }),
+    db.collection(COLLECTIONS.entries).createIndex(
+      { activeKey: 1 },
+      { name: 'queue_entries_one_active_per_customer', unique: true, partialFilterExpression: { activeKey: { $exists: true } } }
+    )
+  ]);
+}

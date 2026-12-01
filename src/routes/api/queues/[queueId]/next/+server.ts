@@ -1,12 +1,8 @@
 import { json } from '@sveltejs/kit';
-import { actorFrom, handleApiError } from '#lib/server/api.ts';
+import { actorFrom, endpoint, param } from '#lib/server/api.ts';
 import { advanceNext } from '#lib/server/queue-domain.ts';
-import { queueRepository } from '#lib/server/queue-repository.ts';
+import { deps } from '#lib/server/queue-repository.ts';
 
-export async function POST(event) {
-  try {
-    return json({ entry: await advanceNext(queueRepository, actorFrom(event), event.params.queueId) });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+/** Host: call the next waiting customer (FIFO). */
+export const POST = endpoint(async (event) =>
+  json({ entry: await advanceNext(deps, actorFrom(event), param(event, 'queueId')) }));

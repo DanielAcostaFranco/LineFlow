@@ -7,6 +7,8 @@ declare global {
 		interface Locals {
 			user: AuthSession['user'] | null;
 			session: AuthSession['session'] | null;
+			/** Active organization membership; null for customers and signed-out visitors. */
+			membership?: { organizationId: string; role: 'admin' | 'host' } | null;
 		}
 	}
 }

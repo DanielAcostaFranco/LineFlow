@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import type { UserRole } from '../schemas/user';
 
 export function requireAuthenticatedUser(locals: App.Locals) {
 	if (!locals.user) {
@@ -8,10 +9,11 @@ export function requireAuthenticatedUser(locals: App.Locals) {
 	return locals.user;
 }
 
-export function requireRole(locals: App.Locals, role: NonNullable<App.Locals['user']>['role']) {
+/** Lets the user through when their role is one of `roles`. */
+export function requireRole(locals: App.Locals, ...roles: UserRole[]) {
 	const user = requireAuthenticatedUser(locals);
 
-	if (user.role !== role) {
+	if (!roles.includes(user.role as UserRole)) {
 		error(403, 'Forbidden');
 	}
 

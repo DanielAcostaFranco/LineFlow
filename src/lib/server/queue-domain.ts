@@ -1,21 +1,43 @@
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { customerAccessOf, type OrganizationRepository } from './organization-domain';
 
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/**
+ * Queue lifecycle:
+ * - `paused`  = "stopped". New queues start here. Nobody can join, but people already in
+ *               line keep their place and the host can keep calling them.
+ * - `open`    = "started" for the day/shift. Customers can join.
+ * - `closed`  = permanently closed by an admin. Active tickets are closed too.
+ */
 export type QueueStatus = 'open' | 'paused' | 'closed';
-export type EntryStatus = 'waiting' | 'called' | 'completed' | 'skipped' | 'left' | 'closed';
+export type EntryStatus = 'waiting' | 'called' | 'completed' | 'skipped' | 'no_show' | 'left' | 'closed';
+export type RemovalReason = 'no_show' | 'skipped';
 export type Visibility = 'public' | 'private';
 export type ClosedReason = 'queue_closed' | 'access_revoked' | 'organization_deactivated';
+export type ActorRole = 'admin' | 'host' | 'customer';
 
 export interface Actor {
   id: string;
   name?: string;
-  role: 'admin' | 'host' | 'customer';
+  email?: string;
+  /** Effective role, taken from the active organization membership (customer when none). */
+  role: ActorRole;
   verifiedEmail: boolean;
+  organizationId: string | null;
+  /** Anonymous visitor identified by a browser cookie (no account). Always a customer. */
+  isGuest?: boolean;
 }
 
 export interface QueueRecord {
   id: string;
-  departmentId: string;
-  ownerId: string;
+  organizationId: string;
+  createdBy: string;
+  /** Users (hosts or admins of the organization) allowed to run this queue. */
+  hostIds: string[];
   name: string;
   visibility: Visibility;
   status: QueueStatus;
@@ -41,20 +63,43 @@ export interface QueueEntry {
   calledAt?: string;
   completedAt?: string;
   skippedAt?: string;
+  noShowAt?: string;
   leftAt?: string;
   closedAt?: string;
   closedReason?: ClosedReason;
+  /** Staff member who called, completed, skipped or marked the entry as a no-show. */
+  handledBy?: string;
+}
+
+export interface EntryCounts {
+  waiting: number;
+  called: number;
 }
 
 export interface QueueRepository {
   createQueue(queue: QueueRecord): Promise<void>;
   getQueue(queueId: string): Promise<QueueRecord | null>;
   updateQueue(queue: QueueRecord): Promise<void>;
+  listQueuesForOrganization(organizationId: string): Promise<QueueRecord[]>;
+  listQueuesForHost(organizationId: string, userId: string): Promise<QueueRecord[]>;
+  listPublicQueues(): Promise<QueueRecord[]>;
+  removeHostFromQueues(organizationId: string, userId: string): Promise<void>;
+  /** Atomically reserves the next ticket number for `day`, restarting at 1 on a new day. */
+  claimTicketNumber(queueId: string, day: string): Promise<number>;
+  countActiveEntries(queueIds: string[]): Promise<Record<string, EntryCounts>>;
   listEntries(queueId: string): Promise<QueueEntry[]>;
   getEntry(entryId: string): Promise<QueueEntry | null>;
+  /** Must reject a second active (waiting/called) entry for the same customer and queue. */
   createEntry(entry: QueueEntry): Promise<void>;
   updateEntry(entry: QueueEntry): Promise<void>;
-  hasActiveEntry(queueId: string, customerId: string): Promise<boolean>;
+  findActiveEntry(queueId: string, customerId: string): Promise<QueueEntry | null>;
+  /** Waiting or called entries of one customer, across all queues. */
+  listActiveEntriesForCustomer(customerId: string): Promise<QueueEntry[]>;
+}
+
+export interface Deps {
+  queues: QueueRepository;
+  organizations: OrganizationRepository;
 }
 
 export class QueueError extends Error {
@@ -67,29 +112,91 @@ export class QueueError extends Error {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Input validation
+// ---------------------------------------------------------------------------
+
+export const CreateQueueInputSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  visibility: z.enum(['public', 'private']).default('public'),
+  capacity: z.number().int().min(1).max(1000),
+  serviceSlots: z.number().int().min(1).max(100).default(1),
+  averageServiceMinutes: z.number().min(0).max(600).default(5),
+  timezone: z.string().min(1).optional(),
+  hostIds: z.array(z.string().min(1)).max(100).default([])
+});
+export type CreateQueueInput = z.input<typeof CreateQueueInputSchema>;
+
+/** Settings any assigned host may change. */
+const HostSettingsSchema = z.object({
+  capacity: z.number().int().min(1).max(1000).optional(),
+  serviceSlots: z.number().int().min(1).max(100).optional(),
+  averageServiceMinutes: z.number().min(0).max(600).optional()
+});
+/** Settings only an organization admin may change. */
+const AdminSettingsSchema = HostSettingsSchema.extend({
+  name: z.string().trim().min(1).max(80).optional(),
+  visibility: z.enum(['public', 'private']).optional()
+});
+export type UpdateQueueInput = z.input<typeof AdminSettingsSchema>;
+
+export function parseInput<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    const path = issue?.path.join('.') || 'body';
+    throw new QueueError(400, 'INVALID_INPUT', `${path}: ${issue?.message ?? 'Invalid input.'}`);
+  }
+  return result.data;
+}
+
+// ---------------------------------------------------------------------------
+// Permissions
+// ---------------------------------------------------------------------------
+
 const activeStatuses = new Set<EntryStatus>(['waiting', 'called']);
 const now = () => new Date().toISOString();
 
-export function activeEntries(entries: QueueEntry): boolean {
-  return activeStatuses.has(entries.status);
+export function isActiveEntry(entry: QueueEntry): boolean {
+  return activeStatuses.has(entry.status);
 }
 
-function assertVerified(actor: Actor): void {
-  if (!actor.verifiedEmail) throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'A verified email is required.');
+export function isOrganizationAdmin(actor: Actor, organizationId: string): boolean {
+  return actor.role === 'admin' && actor.organizationId === organizationId;
 }
 
-function assertHost(actor: Actor): void {
-  assertVerified(actor);
-  if (actor.role !== 'host' && actor.role !== 'admin') {
-    throw new QueueError(403, 'FORBIDDEN', 'Host permissions are required.');
+/** Admins run every queue in their organization; hosts run the queues they are assigned to. */
+export function canHostQueue(actor: Actor, queue: QueueRecord): boolean {
+  if (isOrganizationAdmin(actor, queue.organizationId)) return true;
+  return actor.role === 'host' && actor.organizationId === queue.organizationId && queue.hostIds.includes(actor.id);
+}
+
+/** Staff (admins and hosts) must verify their email before changing anything. */
+export function assertStaffVerified(actor: Actor): void {
+  if (!actor.verifiedEmail) {
+    throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to do this. Check your inbox for the link.');
   }
 }
 
-function assertOwner(actor: Actor, queue: QueueRecord): void {
-  assertHost(actor);
-  if (actor.role !== 'admin' && queue.ownerId !== actor.id) {
-    throw new QueueError(403, 'FORBIDDEN', 'You do not manage this queue.');
+/** Admin of an organization. `write` (the default) also requires a verified email. */
+export function assertAdmin(actor: Actor, { write = true }: { write?: boolean } = {}): string {
+  if (actor.role !== 'admin' || !actor.organizationId) {
+    throw new QueueError(403, 'FORBIDDEN', 'Organization admin permissions are required.');
   }
+  if (write) assertStaffVerified(actor);
+  return actor.organizationId;
+}
+
+function assertCanHost(actor: Actor, queue: QueueRecord): void {
+  if (!canHostQueue(actor, queue)) throw new QueueError(403, 'FORBIDDEN', 'You are not assigned to this queue.');
+  assertStaffVerified(actor);
+}
+
+function assertQueueAdmin(actor: Actor, queue: QueueRecord): void {
+  if (!isOrganizationAdmin(actor, queue.organizationId)) {
+    throw new QueueError(403, 'FORBIDDEN', 'Only an organization admin can do this.');
+  }
+  assertStaffVerified(actor);
 }
 
 function requireQueue(queue: QueueRecord | null): QueueRecord {
@@ -102,19 +209,35 @@ function requireEntry(entry: QueueEntry | null): QueueEntry {
   return entry;
 }
 
+async function assertAssignableHosts(deps: Deps, organizationId: string, hostIds: string[]): Promise<string[]> {
+  const unique = [...new Set(hostIds)];
+  for (const userId of unique) {
+    const member = await deps.organizations.getActiveMembership(userId);
+    if (!member || member.organizationId !== organizationId) {
+      throw new QueueError(400, 'INVALID_HOST', `User ${userId} is not a host or admin of this organization.`);
+    }
+  }
+  return unique;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
 function dayKey(date: Date, timezone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(date);
 }
 
 function dayPrefix(date: Date, timezone: string): string {
-  return new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' })
-    .format(date)
-    .slice(0, 2)
-    .replace('Th', 'Th');
+  return new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' }).format(date).slice(0, 2);
 }
 
-function ticketCode(queue: QueueRecord, date: Date): string {
-  return `${dayPrefix(date, queue.timezone)}-${String(queue.nextTicketNumber).padStart(5, '0')}`;
+function assertTimezone(timezone: string): void {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format();
+  } catch {
+    throw new QueueError(400, 'INVALID_TIMEZONE', 'A valid IANA timezone is required.');
+  }
 }
 
 export function positionFor(entries: QueueEntry[], entryId: string): number | null {
@@ -125,135 +248,245 @@ export function positionFor(entries: QueueEntry[], entryId: string): number | nu
   return index === -1 ? null : index + 1;
 }
 
-export async function createQueue(
-  repo: QueueRepository,
-  actor: Actor,
-  input: Pick<QueueRecord, 'departmentId' | 'name' | 'visibility' | 'capacity' | 'serviceSlots' | 'averageServiceMinutes' | 'timezone'>
-): Promise<QueueRecord> {
-  assertHost(actor);
-  if (!input.name.trim() || input.capacity < 1 || input.serviceSlots < 1 || input.averageServiceMinutes < 0) {
-    throw new QueueError(400, 'INVALID_QUEUE', 'Queue name and positive capacity/service slots are required.');
-  }
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: input.timezone }).format();
-  } catch {
-    throw new QueueError(400, 'INVALID_TIMEZONE', 'A valid IANA timezone is required.');
-  }
+export function publicEntry(entry: QueueEntry, entries: QueueEntry[]): QueueEntry & { position: number | null } {
+  return { ...entry, position: positionFor(entries, entry.id) };
+}
+
+/** Fields safe to show anyone who can see the queue. */
+export function publicQueue(queue: QueueRecord) {
+  const { id, organizationId, name, visibility, status, capacity, serviceSlots, averageServiceMinutes, timezone } = queue;
+  return { id, organizationId, name, visibility, status, capacity, serviceSlots, averageServiceMinutes, timezone };
+}
+
+// ---------------------------------------------------------------------------
+// Queue management (admin creates/closes/assigns; hosts start/stop/edit settings)
+// ---------------------------------------------------------------------------
+
+export async function createQueue(deps: Deps, actor: Actor, rawInput: unknown): Promise<QueueRecord> {
+  const organizationId = assertAdmin(actor);
+  const input = parseInput(CreateQueueInputSchema, rawInput);
+  const organization = await deps.organizations.getOrganization(organizationId);
+  if (!organization) throw new QueueError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found.');
+  const timezone = input.timezone ?? organization.timezone;
+  assertTimezone(timezone);
+  const hostIds = await assertAssignableHosts(deps, organizationId, input.hostIds);
   const timestamp = now();
   const queue: QueueRecord = {
-    id: randomUUID(), ...input, ownerId: actor.id, status: 'open',
-    ticketDay: dayKey(new Date(), input.timezone), nextTicketNumber: 1,
-    privateLinkVersion: 1, createdAt: timestamp, updatedAt: timestamp
+    id: randomUUID(),
+    organizationId,
+    createdBy: actor.id,
+    hostIds,
+    name: input.name,
+    visibility: input.visibility,
+    status: 'paused',
+    capacity: input.capacity,
+    serviceSlots: input.serviceSlots,
+    averageServiceMinutes: input.averageServiceMinutes,
+    timezone,
+    ticketDay: dayKey(new Date(), timezone),
+    nextTicketNumber: 1,
+    privateLinkVersion: 1,
+    createdAt: timestamp,
+    updatedAt: timestamp
   };
-  await repo.createQueue(queue);
+  await deps.queues.createQueue(queue);
   return queue;
 }
 
-export async function transitionQueue(
-  repo: QueueRepository, actor: Actor, queueId: string, status: Exclude<QueueStatus, 'closed'> | 'closed'
-): Promise<QueueRecord> {
-  const queue = requireQueue(await repo.getQueue(queueId));
-  assertOwner(actor, queue);
+/** Replaces the list of hosts assigned to a queue. Admin only. */
+export async function assignHosts(deps: Deps, actor: Actor, queueId: string, rawHostIds: unknown): Promise<QueueRecord> {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  assertQueueAdmin(actor, queue);
+  const { hostIds } = parseInput(z.object({ hostIds: z.array(z.string().min(1)).max(100) }), rawHostIds);
+  const next = { ...queue, hostIds: await assertAssignableHosts(deps, queue.organizationId, hostIds), updatedAt: now() };
+  await deps.queues.updateQueue(next);
+  return next;
+}
+
+/** Start (`open`) and stop (`paused`) are for assigned hosts; closing for good is admin only. */
+export async function transitionQueue(deps: Deps, actor: Actor, queueId: string, status: QueueStatus): Promise<QueueRecord> {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  if (status === 'closed') assertQueueAdmin(actor, queue);
+  else assertCanHost(actor, queue);
   if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'A closed queue cannot be changed.');
   if (status === queue.status) return queue;
-  if (status === 'open' && queue.status !== 'paused') throw new QueueError(409, 'INVALID_TRANSITION', 'Only paused queues can be opened.');
-  if (status === 'paused' && queue.status !== 'open') throw new QueueError(409, 'INVALID_TRANSITION', 'Only open queues can be paused.');
   const timestamp = now();
   const next = { ...queue, status, updatedAt: timestamp };
   if (status === 'closed') {
-    const entries = await repo.listEntries(queueId);
-    for (const entry of entries) {
-      if (activeEntries(entry)) await repo.updateEntry({ ...entry, status: 'closed', closedAt: timestamp, closedReason: 'queue_closed' });
+    for (const entry of await deps.queues.listEntries(queueId)) {
+      if (isActiveEntry(entry)) {
+        await deps.queues.updateEntry({ ...entry, status: 'closed', closedAt: timestamp, closedReason: 'queue_closed' });
+      }
     }
   }
-  await repo.updateQueue(next);
+  await deps.queues.updateQueue(next);
   return next;
 }
 
-export async function updateQueue(
-  repo: QueueRepository, actor: Actor, queueId: string,
-  changes: Partial<Pick<QueueRecord, 'name' | 'visibility' | 'capacity' | 'serviceSlots' | 'averageServiceMinutes'>>
-): Promise<QueueRecord> {
-  const queue = requireQueue(await repo.getQueue(queueId));
-  assertOwner(actor, queue);
-  const entries = await repo.listEntries(queueId);
-  const active = entries.filter(activeEntries).length;
+export async function updateQueue(deps: Deps, actor: Actor, queueId: string, rawChanges: unknown): Promise<QueueRecord> {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  assertCanHost(actor, queue);
+  const isAdmin = isOrganizationAdmin(actor, queue.organizationId);
+  const changes = parseInput(isAdmin ? AdminSettingsSchema.strict() : HostSettingsSchema.strict(), rawChanges);
+  if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'A closed queue cannot be changed.');
+  const entries = await deps.queues.listEntries(queueId);
+  const active = entries.filter(isActiveEntry).length;
   const called = entries.filter((entry) => entry.status === 'called').length;
-  if (changes.capacity !== undefined && (changes.capacity < active || changes.capacity < 1)) {
-    throw new QueueError(409, 'CAPACITY_TOO_SMALL', 'Capacity cannot be below active entries.');
+  if (changes.capacity !== undefined && changes.capacity < active) {
+    throw new QueueError(409, 'CAPACITY_TOO_SMALL', `Capacity cannot be below the ${active} people currently in line.`);
   }
-  if (changes.serviceSlots !== undefined && (changes.serviceSlots < called || changes.serviceSlots < 1)) {
-    throw new QueueError(409, 'SERVICE_SLOTS_TOO_SMALL', 'Service slots cannot be below called entries.');
-  }
-  if (changes.averageServiceMinutes !== undefined && changes.averageServiceMinutes < 0) {
-    throw new QueueError(400, 'INVALID_DURATION', 'Average service minutes cannot be negative.');
+  if (changes.serviceSlots !== undefined && changes.serviceSlots < called) {
+    throw new QueueError(409, 'SERVICE_SLOTS_TOO_SMALL', 'Service slots cannot be below the number of called entries.');
   }
   const next = { ...queue, ...changes, updatedAt: now() };
-  await repo.updateQueue(next);
+  await deps.queues.updateQueue(next);
   return next;
 }
 
-export async function joinQueue(repo: QueueRepository, actor: Actor, queueId: string): Promise<{ entry: QueueEntry; position: number }> {
-  assertVerified(actor);
-  const queue = requireQueue(await repo.getQueue(queueId));
-  if (queue.status !== 'open') throw new QueueError(409, 'QUEUE_NOT_OPEN', 'This queue is not accepting customers.');
-  if (await repo.hasActiveEntry(queueId, actor.id)) throw new QueueError(409, 'ALREADY_JOINED', 'You already have an active ticket in this queue.');
-  const entries = await repo.listEntries(queueId);
-  if (entries.filter(activeEntries).length >= queue.capacity) throw new QueueError(409, 'QUEUE_FULL', 'This queue is at capacity.');
-  const date = new Date();
-  const today = dayKey(date, queue.timezone);
-  const sequence = today === queue.ticketDay ? queue.nextTicketNumber : 1;
-  const nextQueue = { ...queue, ticketDay: today, nextTicketNumber: sequence + 1, updatedAt: now() };
-  const entry: QueueEntry = {
-    id: randomUUID(), queueId, customerId: actor.id, customerName: actor.name ?? actor.id,
-    ticketCode: `${dayPrefix(date, queue.timezone)}-${String(sequence).padStart(5, '0')}`,
-    status: 'waiting', joinedAt: now()
+/** Admins see every queue in their organization; hosts see assigned queues; customers see public open/paused queues. */
+export async function listQueues(deps: Deps, actor: Actor) {
+  let queues: QueueRecord[];
+  if (actor.role === 'admin' && actor.organizationId) queues = await deps.queues.listQueuesForOrganization(actor.organizationId);
+  else if (actor.role === 'host' && actor.organizationId) queues = await deps.queues.listQueuesForHost(actor.organizationId, actor.id);
+  else queues = (await deps.queues.listPublicQueues()).filter((queue) => queue.status !== 'closed');
+  const counts = await deps.queues.countActiveEntries(queues.map((queue) => queue.id));
+  const staff = actor.role !== 'customer';
+  return queues.map((queue) => ({
+    ...(staff ? queue : publicQueue(queue)),
+    waitingCount: counts[queue.id]?.waiting ?? 0,
+    calledCount: counts[queue.id]?.called ?? 0
+  }));
+}
+
+/** Staff get the full line; everyone else gets a summary plus their own ticket. */
+export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  const entries = await deps.queues.listEntries(queueId);
+  const waiting = entries.filter((entry) => entry.status === 'waiting').sort((a, b) => a.joinedAt.localeCompare(b.joinedAt));
+  const called = entries.filter((entry) => entry.status === 'called').sort((a, b) => (a.calledAt ?? '').localeCompare(b.calledAt ?? ''));
+  if (canHostQueue(actor, queue)) {
+    return {
+      queue,
+      called,
+      waiting: waiting.map((entry, index) => ({ ...entry, position: index + 1 })),
+      canAdminister: isOrganizationAdmin(actor, queue.organizationId)
+    };
+  }
+  const mine = entries.find((entry) => entry.customerId === actor.id && isActiveEntry(entry));
+  if (queue.visibility === 'private' && !mine && actor.organizationId !== queue.organizationId) {
+    throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
+  }
+  const customerAccess = customerAccessOf(await deps.organizations.getOrganization(queue.organizationId));
+  return {
+    queue: { ...publicQueue(queue), customerAccess },
+    waitingCount: waiting.length,
+    calledCount: called.length,
+    myEntry: mine ? publicEntry(mine, entries) : null
   };
-  await repo.updateQueue(nextQueue);
-  await repo.createEntry(entry);
+}
+
+// ---------------------------------------------------------------------------
+// Customers
+// ---------------------------------------------------------------------------
+
+const GuestJoinSchema = z.object({ name: z.string().trim().min(1).max(60) });
+
+/**
+ * Who may join depends on the organization's `customerAccess` setting. Guests must send
+ * `{ name }`; the route checks their captcha before calling this.
+ */
+export async function joinQueue(
+  deps: Deps, actor: Actor, queueId: string, rawInput: unknown = {}
+): Promise<{ entry: QueueEntry; position: number }> {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  const access = customerAccessOf(await deps.organizations.getOrganization(queue.organizationId));
+  let customerName = actor.name ?? actor.id;
+  if (actor.isGuest) {
+    if (access !== 'guest') throw new QueueError(401, 'ACCOUNT_REQUIRED', 'Log in or create an account to join this queue.');
+    customerName = parseInput(GuestJoinSchema, rawInput).name;
+  } else if (access === 'verified_account' && !actor.verifiedEmail) {
+    throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to join this queue. Check your inbox for the link.');
+  }
+  if (queue.status !== 'open') throw new QueueError(409, 'QUEUE_NOT_OPEN', 'This queue is not accepting customers right now.');
+  if (await deps.queues.findActiveEntry(queueId, actor.id)) {
+    throw new QueueError(409, 'ALREADY_JOINED', 'You already have an active ticket in this queue.');
+  }
+  const entries = await deps.queues.listEntries(queueId);
+  if (entries.filter(isActiveEntry).length >= queue.capacity) throw new QueueError(409, 'QUEUE_FULL', 'This queue is at capacity.');
+  const date = new Date();
+  const sequence = await deps.queues.claimTicketNumber(queueId, dayKey(date, queue.timezone));
+  const entry: QueueEntry = {
+    id: randomUUID(),
+    queueId,
+    customerId: actor.id,
+    customerName,
+    ticketCode: `${dayPrefix(date, queue.timezone)}-${String(sequence).padStart(5, '0')}`,
+    status: 'waiting',
+    joinedAt: now()
+  };
+  await deps.queues.createEntry(entry);
   return { entry, position: positionFor([...entries, entry], entry.id) ?? 1 };
 }
 
-export async function leaveQueue(repo: QueueRepository, actor: Actor, entryId: string): Promise<QueueEntry> {
-  assertVerified(actor);
-  const entry = requireEntry(await repo.getEntry(entryId));
+export async function leaveQueue(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
   if (entry.customerId !== actor.id) throw new QueueError(403, 'FORBIDDEN', 'You can only leave your own ticket.');
-  if (!activeEntries(entry)) return entry;
+  if (!isActiveEntry(entry)) return entry;
   const next = { ...entry, status: 'left' as const, leftAt: now() };
-  await repo.updateEntry(next);
+  await deps.queues.updateEntry(next);
   return next;
 }
 
-export async function advanceNext(repo: QueueRepository, actor: Actor, queueId: string): Promise<QueueEntry> {
-  const queue = requireQueue(await repo.getQueue(queueId));
-  assertOwner(actor, queue);
-  if (queue.status !== 'open') throw new QueueError(409, 'QUEUE_NOT_OPEN', 'Only open queues can advance.');
-  const entries = await repo.listEntries(queueId);
+/** A customer can read their own ticket; staff of the queue can read any ticket in it. */
+export async function getEntry(deps: Deps, actor: Actor, entryId: string) {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  if (entry.customerId !== actor.id) {
+    const queue = requireQueue(await deps.queues.getQueue(entry.queueId));
+    if (!canHostQueue(actor, queue)) throw new QueueError(404, 'ENTRY_NOT_FOUND', 'Queue entry not found.');
+  }
+  return publicEntry(entry, await deps.queues.listEntries(entry.queueId));
+}
+
+// ---------------------------------------------------------------------------
+// Turn management (assigned hosts and admins)
+// ---------------------------------------------------------------------------
+
+/** Calls the next waiting customer (FIFO). Works while started or stopped, so a host can finish the line. */
+export async function advanceNext(deps: Deps, actor: Actor, queueId: string): Promise<QueueEntry> {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  assertCanHost(actor, queue);
+  if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'This queue is closed.');
+  const entries = await deps.queues.listEntries(queueId);
   if (entries.filter((entry) => entry.status === 'called').length >= queue.serviceSlots) {
-    throw new QueueError(409, 'SERVICE_SLOTS_FULL', 'Complete or skip a called entry, or add a service slot.');
+    throw new QueueError(409, 'SERVICE_SLOTS_FULL', 'Complete or remove a called customer first, or add a service slot.');
   }
   const next = entries.filter((entry) => entry.status === 'waiting').sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))[0];
   if (!next) throw new QueueError(409, 'QUEUE_EMPTY', 'There are no waiting customers.');
-  const updated = { ...next, status: 'called' as const, calledAt: now() };
-  await repo.updateEntry(updated);
+  const updated: QueueEntry = { ...next, status: 'called', calledAt: now(), handledBy: actor.id };
+  await deps.queues.updateEntry(updated);
   return updated;
 }
 
-export async function finishEntry(repo: QueueRepository, actor: Actor, entryId: string, status: 'completed' | 'skipped'): Promise<QueueEntry> {
-  const entry = requireEntry(await repo.getEntry(entryId));
-  const queue = requireQueue(await repo.getQueue(entry.queueId));
-  assertOwner(actor, queue);
-  if (entry.status !== 'called' && !(status === 'skipped' && entry.status === 'waiting')) {
-    throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only waiting or called entries can be finished.');
-  }
+/** Marks a called customer as served. */
+export async function completeEntry(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
+  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only called customers can be completed.');
+  const updated: QueueEntry = { ...entry, status: 'completed', completedAt: now(), handledBy: actor.id };
+  await deps.queues.updateEntry(updated);
+  return updated;
+}
+
+/** Removes a waiting or called customer from the line, recording why. */
+export async function removeEntry(deps: Deps, actor: Actor, entryId: string, rawReason: unknown): Promise<QueueEntry> {
+  const reason = parseInput(z.enum(['no_show', 'skipped']), rawReason);
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
+  if (!isActiveEntry(entry)) throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only waiting or called customers can be removed.');
   const timestamp = now();
-  const updated = status === 'completed'
-    ? { ...entry, status, completedAt: timestamp }
-    : { ...entry, status, skippedAt: timestamp };
-  await repo.updateEntry(updated);
+  const updated: QueueEntry = reason === 'no_show'
+    ? { ...entry, status: 'no_show', noShowAt: timestamp, handledBy: actor.id }
+    : { ...entry, status: 'skipped', skippedAt: timestamp, handledBy: actor.id };
+  await deps.queues.updateEntry(updated);
   return updated;
-}
-
-export function publicEntry(entry: QueueEntry, entries: QueueEntry[]): QueueEntry & { position: number | null } {
-  return { ...entry, position: positionFor(entries, entry.id) };
 }

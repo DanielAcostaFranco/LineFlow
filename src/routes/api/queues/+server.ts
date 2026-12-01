@@ -1,23 +1,12 @@
 import { json } from '@sveltejs/kit';
-import { actorFrom, body, handleApiError } from '#lib/server/api.ts';
-import { createQueue } from '#lib/server/queue-domain.ts';
-import { queueRepository } from '#lib/server/queue-repository.ts';
+import { actorFrom, actorOrGuest, body, endpoint } from '#lib/server/api.ts';
+import { createQueue, listQueues } from '#lib/server/queue-domain.ts';
+import { deps } from '#lib/server/queue-repository.ts';
 
-type CreateQueueBody = {
-  departmentId: string;
-  name: string;
-  visibility: 'public' | 'private';
-  capacity: number;
-  serviceSlots: number;
-  averageServiceMinutes: number;
-  timezone: string;
-};
+/** Admin: all org queues. Host: assigned queues. Everyone else (signed out too): public queues that aren't closed. */
+export const GET = endpoint(async (event) =>
+  json({ queues: await listQueues(deps, await actorOrGuest(event, { allowAnonymous: true })) }));
 
-export async function POST(event) {
-  try {
-    const queue = await createQueue(queueRepository, actorFrom(event), await body<CreateQueueBody>(event));
-    return json({ queue }, { status: 201 });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+/** Admin: create a queue (starts stopped). Body: { name, capacity, visibility?, serviceSlots?, averageServiceMinutes?, timezone?, hostIds? }. */
+export const POST = endpoint(async (event) =>
+  json({ queue: await createQueue(deps, actorFrom(event), await body(event)) }, { status: 201 }));

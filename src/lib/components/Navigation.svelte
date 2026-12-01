@@ -1,11 +1,25 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { authClient } from '#lib/client/auth.ts';
+  import Logo from './Logo.svelte';
 
-  let { user }: { user: { email: string } | null } = $props();
+  let { user }: { user: { email: string; name?: string; image?: string | null; role?: string } | null } = $props();
+  let initial = $derived((user?.name || user?.email || '?').trim()[0]?.toUpperCase() ?? '?');
   let pending = $state(false);
   let message = $state('');
+
+  // The product's real destinations per role. Screens still on sample data live under /demo.
+  let links = $derived.by(() => {
+    if (!user) return [{ href: resolve('/business'), label: 'For business', wide: true }];
+    if (user.role === 'admin') return [{ href: resolve('/admin'), label: 'Dashboard', wide: false }];
+    if (user.role === 'host') return [{ href: resolve('/host/dashboard'), label: 'My queues', wide: false }];
+    return [{ href: resolve('/join'), label: 'Join a queue', wide: false }];
+  });
+
+  const isCurrent = (href: string) => page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
+  const linkClass = 'min-h-11 items-center whitespace-nowrap text-sm hover:underline hover:underline-offset-4 aria-[current=page]:font-medium aria-[current=page]:underline aria-[current=page]:underline-offset-4';
 
   async function signOut() {
     pending = true;
@@ -26,23 +40,36 @@
 </script>
 
 <nav aria-label="Main" class="border-b border-line bg-white">
-  <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-4">
-    <a class="inline-flex min-h-11 items-center gap-2 text-xl font-semibold" href={resolve('/')}>
-      <span aria-hidden="true" class="grid size-8 place-content-center justify-items-center gap-1 rounded-control bg-action">
-        <i class="h-px w-4 bg-white"></i><i class="h-px w-3 bg-white"></i><i class="h-px w-1.5 bg-white"></i>
-      </span>LineFlow
+  <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-5 py-3">
+    <a class="inline-flex min-h-11 shrink-0 items-center" href={resolve('/')} aria-label="LineFlow home">
+      <span class="flex min-[360px]:hidden"><Logo size={32} wordmark={false} /></span>
+      <span class="hidden min-[360px]:flex"><Logo size={32} /></span>
     </a>
-    <div class="flex flex-wrap items-center gap-4">
-      <a href={resolve('/join')} class="inline-flex min-h-11 items-center text-sm underline underline-offset-4">Join a queue</a>
-      <a href={resolve('/preview')} class="inline-flex min-h-11 items-center text-sm underline underline-offset-4">Component preview</a>
+
+    <div class="flex items-center gap-4 sm:gap-6">
+      <a
+        href={resolve('/demo')}
+        aria-current={isCurrent(resolve('/demo')) ? 'page' : undefined}
+        class="inline-flex min-h-8 items-center whitespace-nowrap rounded-full border border-line px-3 text-sm text-muted hover:border-action hover:text-ink aria-[current=page]:border-action aria-[current=page]:text-ink"
+      >Demo</a>
+
+      {#each links as link (link.href)}
+        <a href={link.href} aria-current={isCurrent(link.href) ? 'page' : undefined} class={[linkClass, link.wide ? 'hidden sm:inline-flex' : 'inline-flex']}>{link.label}</a>
+      {/each}
+
       {#if user}
-        <a href={resolve('/account')} class="inline-flex min-h-11 items-center text-sm underline underline-offset-4">Account</a>
-        <button type="button" class="min-h-11 text-sm underline underline-offset-4 disabled:opacity-50" onclick={signOut} disabled={pending}>
+        <a href={resolve('/account')} aria-current={isCurrent(resolve('/account')) ? 'page' : undefined} aria-label="Settings" class={[linkClass, 'inline-flex gap-2']}>
+          <span aria-hidden="true" class="grid size-8 place-content-center overflow-hidden rounded-full border border-line bg-sage text-xs font-medium text-action">
+            {#if user.image}<img src={user.image} alt="" class="size-full object-cover" />{:else}{initial}{/if}
+          </span>
+          <span class="hidden sm:inline">Settings</span>
+        </a>
+        <button type="button" class="min-h-11 whitespace-nowrap text-sm hover:underline hover:underline-offset-4 disabled:opacity-50" onclick={signOut} disabled={pending}>
           {pending ? 'Logging out…' : 'Log out'}
         </button>
       {:else}
-        <a href={resolve('/login')} class="inline-flex min-h-11 items-center text-sm underline underline-offset-4">Log in</a>
-        <a href={resolve('/signup')} class="inline-flex min-h-11 items-center text-sm underline underline-offset-4">Sign up</a>
+        <a href={resolve('/login')} aria-current={isCurrent(resolve('/login')) ? 'page' : undefined} class={[linkClass, 'inline-flex']}>Log in</a>
+        <a href={resolve('/signup')} class="inline-flex min-h-10 items-center whitespace-nowrap rounded-control bg-action px-4 text-sm font-medium text-white">Sign up</a>
       {/if}
     </div>
   </div>
