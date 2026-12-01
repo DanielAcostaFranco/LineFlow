@@ -1,3 +1,4 @@
+import { building } from '$app/env';
 import * as env from '$app/env/private';
 import { MongoClient, type Db } from 'mongodb';
 import { ensureIndexes } from './mongo-stores';
@@ -12,8 +13,10 @@ function requiredEnvironmentValue(name: 'MONGODB_URI' | 'MONGODB_DB'): string {
 	return value;
 }
 
-const mongoUri = requiredEnvironmentValue('MONGODB_URI');
-const databaseName = requiredEnvironmentValue('MONGODB_DB');
+// SvelteKit imports server modules while building to analyse the app. The build must not need
+// database credentials, so it gets a placeholder; the client never connects during a build.
+const mongoUri = building ? 'mongodb://build-placeholder.invalid' : requiredEnvironmentValue('MONGODB_URI');
+const databaseName = building ? 'lineflow' : requiredEnvironmentValue('MONGODB_DB');
 
 export const client = new MongoClient(mongoUri);
 export const db = client.db(databaseName);
