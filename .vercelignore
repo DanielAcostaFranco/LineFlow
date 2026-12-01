@@ -1,0 +1,9 @@
+# Never upload local secrets or build output when deploying with the Vercel CLI.
+.env
+.env.*
+!.env.example
+node_modules
+.svelte-kit
+build
+.claude
+.vercel

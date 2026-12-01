@@ -14,3 +14,9 @@ export function oauthErrorMessage(error: string | null): string {
 			return 'Unable to authenticate with Google. Please try again.';
 	}
 }
+
+/** Post-login destination: /home routes by role and honours a safe `redirectTo` from the current URL. */
+export function homeUrl(current: { searchParams: { get(name: string): string | null } }): string {
+	const redirectTo = current.searchParams.get('redirectTo');
+	return redirectTo ? `/home?redirectTo=${encodeURIComponent(redirectTo)}` : '/home';
+}

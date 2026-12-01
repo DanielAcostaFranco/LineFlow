@@ -1,12 +1,8 @@
 import { json } from '@sveltejs/kit';
-import { actorFrom, handleApiError } from '#lib/server/api.ts';
-import { finishEntry } from '#lib/server/queue-domain.ts';
-import { queueRepository } from '#lib/server/queue-repository.ts';
+import { actorFrom, endpoint, param } from '#lib/server/api.ts';
+import { removeEntry } from '#lib/server/queue-domain.ts';
+import { deps } from '#lib/server/queue-repository.ts';
 
-export async function POST(event) {
-  try {
-    return json({ entry: await finishEntry(queueRepository, actorFrom(event), event.params.entryId, 'skipped') });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+/** Host: shortcut for POST /remove with { reason: 'skipped' }. */
+export const POST = endpoint(async (event) =>
+  json({ entry: await removeEntry(deps, actorFrom(event), param(event, 'entryId'), 'skipped') }));

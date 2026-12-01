@@ -49,7 +49,7 @@ async function setup(email: string) {
 
 	async function signUp(email: string) {
 		const response = await post('/api/auth/sign-up/email', {
-			name: 'Existing User', email, password: 'strong-password'
+			name: 'Existing User', email, password: 'Strong-password1!'
 		});
 		expect(response.status).toBe(200);
 		return cookie(response);

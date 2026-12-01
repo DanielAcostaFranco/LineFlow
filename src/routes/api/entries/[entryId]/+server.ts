@@ -1,12 +1,11 @@
 import { json } from '@sveltejs/kit';
-import { actorFrom, handleApiError } from '#lib/server/api.ts';
-import { leaveQueue } from '#lib/server/queue-domain.ts';
-import { queueRepository } from '#lib/server/queue-repository.ts';
+import { actorOrGuest, endpoint, param } from '#lib/server/api.ts';
+import { getEntry, leaveQueue } from '#lib/server/queue-domain.ts';
+import { deps } from '#lib/server/queue-repository.ts';
 
-export async function DELETE(event) {
-  try {
-    return json({ entry: await leaveQueue(queueRepository, actorFrom(event), event.params.entryId) });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+/** Customer or guest: own ticket with live position. Staff: any ticket in their queues. */
+export const GET = endpoint(async (event) => json({ entry: await getEntry(deps, await actorOrGuest(event), param(event, 'entryId')) }));
+
+/** Customer or guest: leave the queue. */
+export const DELETE = endpoint(async (event) =>
+  json({ entry: await leaveQueue(deps, await actorOrGuest(event), param(event, 'entryId')) }));

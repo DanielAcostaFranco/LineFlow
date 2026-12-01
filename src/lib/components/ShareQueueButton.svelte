@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { resolve } from '$app/paths';
   import Button from './Button.svelte';
-  let { queueId, queueName, variant = 'secondary' }: { queueId: string; queueName: string; variant?: 'primary' | 'secondary' } = $props();
+  /** `joinPath` is the page the shared link opens (the demo shares /demo/join/…). */
+  let { queueId, queueName, variant = 'secondary', joinPath = '/join' }: { queueId: string; queueName: string; variant?: 'primary' | 'secondary'; joinPath?: string } = $props();
   let message = $state('');
 
   // Shared by the customer ticket and host queue pages: system share sheet, or copy the join link.
   async function share() {
-    const url = new URL(resolve('/join/[code]', { code: queueId }), location.origin).href;
+    const url = new URL(`${joinPath}/${encodeURIComponent(queueId)}`, location.origin).href;
     message = '';
     try {
       if (navigator.share) await navigator.share({ title: queueName, url });

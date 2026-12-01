@@ -1,12 +1,8 @@
 import { json } from '@sveltejs/kit';
-import { actorFrom, handleApiError } from '#lib/server/api.ts';
+import { actorFrom, endpoint, param } from '#lib/server/api.ts';
 import { transitionQueue } from '#lib/server/queue-domain.ts';
-import { queueRepository } from '#lib/server/queue-repository.ts';
+import { deps } from '#lib/server/queue-repository.ts';
 
-export async function POST(event) {
-  try {
-    return json({ queue: await transitionQueue(queueRepository, actorFrom(event), event.params.queueId, 'closed') });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+/** Admin: close the queue permanently and close every active ticket. */
+export const POST = endpoint(async (event) =>
+  json({ queue: await transitionQueue(deps, actorFrom(event), param(event, 'queueId'), 'closed') }));
