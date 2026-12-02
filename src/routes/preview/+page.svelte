@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Logo from '#lib/components/Logo.svelte';
   import Button from '#lib/components/Button.svelte';
   import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
   import QueueTicket from '#lib/components/QueueTicket.svelte';
@@ -22,6 +23,24 @@
 </script>
 <svelte:head><title>Component preview | LineFlow</title></svelte:head>
 <h1 bind:this={previewHeading} tabindex="-1" class="text-3xl font-medium tracking-tight">Component preview</h1>
+<section aria-labelledby="logo-options" class="mt-8">
+  <h2 id="logo-options" class="text-xl font-medium">Logo directions</h2>
+  <p class="mt-2 text-sm text-muted">Three dot-free options. The header uses Simple line.</p>
+  <div class="mt-4 grid gap-4 lg:grid-cols-3">
+    {#each [{ mark: 'line', title: '01 · Simple line', detail: 'A clean L. Familiar and understated.' }, { mark: 'flow', title: '02 · Forward flow', detail: 'Parallel lines moving together.' }, { mark: 'monogram', title: '03 · LF monogram', detail: 'Both initials in one compact mark.' }] as option}
+      <article class="rounded-control border border-line bg-white p-5">
+        <div class="flex min-h-24 items-center"><Logo size={40} mark={option.mark as 'line' | 'flow' | 'monogram'} /></div>
+        <h3 class="mt-4 text-sm font-medium">{option.title}</h3>
+        <p class="mt-1 text-sm text-muted">{option.detail}</p>
+        <div class="mt-5 flex items-center gap-3 border-t border-line pt-4" aria-label="Icon sizes">
+          <Logo size={24} wordmark={false} mark={option.mark as 'line' | 'flow' | 'monogram'} />
+          <Logo size={32} wordmark={false} mark={option.mark as 'line' | 'flow' | 'monogram'} />
+          <Logo size={44} wordmark={false} mark={option.mark as 'line' | 'flow' | 'monogram'} />
+        </div>
+      </article>
+    {/each}
+  </div>
+</section>
 <div class="mt-6 grid items-start gap-6 md:grid-cols-2">
   <section class="space-y-5 rounded-control border border-line bg-white p-5">
     <form onsubmit={(event) => { event.preventDefault(); findTicket(); }}>

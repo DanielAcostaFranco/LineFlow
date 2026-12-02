@@ -144,3 +144,26 @@ test('dashboard empty/error states and successful clipboard fallback', async ({ 
   await expect(page.getByText('Queue link copied.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).copiedLink)).toBe('http://127.0.0.1:4198/demo/join/CAMPUS');
 });
+
+test('header, mobile menu and logo options across widths', async ({ page }) => {
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/preview');
+    await expect(page.getByRole('heading', { name: 'Logo directions' })).toBeVisible();
+    await review(page);
+    if (width < 640) {
+      const menu = page.getByRole('button', { name: 'Menu', exact: true });
+      await menu.click();
+      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'For business' })).toBeVisible();
+      await review(page);
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeFocused();
+      await expect(menu).toHaveAttribute('aria-expanded', 'false');
+      await menu.click();
+    }
+    await page.screenshot({ path: `test-results/branding-${width}.png`, fullPage: true });
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Log in', exact: true }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    if (width < 640) await expect(page.getByRole('button', { name: 'Menu', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  }
+});

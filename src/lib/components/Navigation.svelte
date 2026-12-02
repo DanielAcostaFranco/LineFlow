@@ -9,6 +9,10 @@
   let initial = $derived((user?.name || user?.email || '?').trim()[0]?.toUpperCase() ?? '?');
   let pending = $state(false);
   let message = $state('');
+  let menuOpen = $state(false);
+  let menuButton: HTMLButtonElement;
+  const menuId = $props.id();
+  $effect(() => { page.url.pathname; menuOpen = false; });
 
   // The product's real destinations per role. Screens still on sample data live under /demo.
   let links = $derived.by(() => {
@@ -19,7 +23,7 @@
   });
 
   const isCurrent = (href: string) => page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
-  const linkClass = 'min-h-11 items-center whitespace-nowrap text-sm hover:underline hover:underline-offset-4 aria-[current=page]:font-medium aria-[current=page]:underline aria-[current=page]:underline-offset-4';
+  const linkClass = 'inline-flex min-h-11 items-center rounded-control px-3 text-sm font-medium text-muted transition-colors hover:bg-sage hover:text-ink aria-[current=page]:bg-sage aria-[current=page]:text-action';
 
   async function signOut() {
     pending = true;
@@ -39,39 +43,47 @@
   }
 </script>
 
-<nav aria-label="Main" class="border-b border-line bg-white">
-  <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-3">
-    <a class="inline-flex min-h-11 shrink-0 items-center" href={resolve('/')} aria-label="LineFlow home">
-      <span class="flex min-[360px]:hidden"><Logo size={32} wordmark={false} /></span>
-      <span class="hidden min-[360px]:flex"><Logo size={32} /></span>
+<svelte:window onkeydown={(event) => {
+  if (event.key === 'Escape' && menuOpen) { menuOpen = false; menuButton?.focus(); }
+}} />
+
+<header class="border-b border-line bg-canvas">
+  <nav aria-label="Main" class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
+    <a class="inline-flex min-h-11 shrink-0 items-center rounded-control" href={resolve('/')} aria-label="LineFlow home">
+      <Logo size={34} />
     </a>
 
-    <div class="flex flex-wrap items-center gap-3 sm:gap-6">
-      <a
-        href={resolve('/demo')}
-        aria-current={isCurrent(resolve('/demo')) ? 'page' : undefined}
-        class="inline-flex min-h-11 items-center whitespace-nowrap rounded-full border border-line px-3 text-sm text-muted hover:border-action hover:text-ink aria-[current=page]:border-action aria-[current=page]:text-ink"
-      >Demo</a>
+    <button bind:this={menuButton} type="button" aria-expanded={menuOpen} aria-controls={menuId}
+      class="inline-flex min-h-11 items-center gap-2 rounded-control border border-line bg-white px-3 text-sm font-medium sm:hidden"
+      onclick={() => menuOpen = !menuOpen}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        {#if menuOpen}<path d="m6 6 12 12M6 18 18 6" />{:else}<path d="M4 7h16M4 12h16M4 17h16" />{/if}
+      </svg>
+      {menuOpen ? 'Close' : 'Menu'}
+    </button>
 
+    <div id={menuId} class={[menuOpen ? 'flex' : 'hidden', 'w-full flex-col gap-1 border-t border-line pt-3 sm:flex sm:w-auto sm:flex-row sm:items-center sm:gap-1 sm:border-0 sm:pt-0']}>
+      <a href={resolve('/demo')} aria-current={isCurrent(resolve('/demo')) ? 'page' : undefined} class={linkClass}>Demo</a>
       {#each links as link (link.href)}
-        <a href={link.href} aria-current={isCurrent(link.href) ? 'page' : undefined} class={[linkClass, link.wide ? 'hidden sm:inline-flex' : 'inline-flex']}>{link.label}</a>
+        <a href={link.href} aria-current={isCurrent(link.href) ? 'page' : undefined} class={linkClass}>{link.label}</a>
       {/each}
-
-      {#if user}
-        <a href={resolve('/account')} aria-current={isCurrent(resolve('/account')) ? 'page' : undefined} aria-label="Settings" class={[linkClass, 'inline-flex gap-2']}>
-          <span aria-hidden="true" class="grid size-8 place-content-center overflow-hidden rounded-full border border-line bg-sage text-xs font-medium text-action">
-            {#if user.image}<img src={user.image} alt="" class="size-full object-cover" />{:else}{initial}{/if}
-          </span>
-          <span class="hidden sm:inline">Settings</span>
-        </a>
-        <button type="button" class="min-h-11 whitespace-nowrap text-sm hover:underline hover:underline-offset-4 disabled:opacity-50" onclick={signOut} disabled={pending}>
-          {pending ? 'Logging out…' : 'Log out'}
-        </button>
-      {:else}
-        <a href={resolve('/login')} aria-current={isCurrent(resolve('/login')) ? 'page' : undefined} class={[linkClass, 'inline-flex']}>Log in</a>
-        <a href={resolve('/signup')} class="inline-flex min-h-11 items-center whitespace-nowrap rounded-control bg-action px-4 text-sm font-medium text-white">Sign up</a>
-      {/if}
+      <div class="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-3 sm:mt-0 sm:ml-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-4">
+        {#if user}
+          <a href={resolve('/account')} aria-current={isCurrent(resolve('/account')) ? 'page' : undefined} aria-label="Settings" class={[linkClass, 'gap-2']}>
+            <span aria-hidden="true" class="grid size-7 place-content-center overflow-hidden rounded-control bg-sage text-xs text-action">
+              {#if user.image}<img src={user.image} alt="" class="size-full object-cover" />{:else}{initial}{/if}
+            </span>
+            <span>Settings</span>
+          </a>
+          <button type="button" class={[linkClass, 'disabled:opacity-50']} onclick={signOut} disabled={pending}>
+            {pending ? 'Logging out…' : 'Log out'}
+          </button>
+        {:else}
+          <a href={resolve('/login')} aria-current={isCurrent(resolve('/login')) ? 'page' : undefined} class={linkClass}>Log in</a>
+          <a href={resolve('/signup')} aria-current={isCurrent(resolve('/signup')) ? 'page' : undefined} class="inline-flex min-h-11 items-center justify-center rounded-control bg-action px-4 text-sm font-medium text-white transition-colors hover:bg-ink">Sign up</a>
+        {/if}
+      </div>
     </div>
-  </div>
+  </nav>
   {#if message}<p role="alert" class="mx-auto max-w-5xl px-5 pb-3 text-sm text-red-800">{message}</p>{/if}
-</nav>
+</header>
