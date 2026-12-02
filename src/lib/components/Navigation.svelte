@@ -40,17 +40,17 @@
 </script>
 
 <nav aria-label="Main" class="border-b border-line bg-white">
-  <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-5 py-3">
+  <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-3">
     <a class="inline-flex min-h-11 shrink-0 items-center" href={resolve('/')} aria-label="LineFlow home">
       <span class="flex min-[360px]:hidden"><Logo size={32} wordmark={false} /></span>
       <span class="hidden min-[360px]:flex"><Logo size={32} /></span>
     </a>
 
-    <div class="flex items-center gap-4 sm:gap-6">
+    <div class="flex flex-wrap items-center gap-3 sm:gap-6">
       <a
         href={resolve('/demo')}
         aria-current={isCurrent(resolve('/demo')) ? 'page' : undefined}
-        class="inline-flex min-h-8 items-center whitespace-nowrap rounded-full border border-line px-3 text-sm text-muted hover:border-action hover:text-ink aria-[current=page]:border-action aria-[current=page]:text-ink"
+        class="inline-flex min-h-11 items-center whitespace-nowrap rounded-full border border-line px-3 text-sm text-muted hover:border-action hover:text-ink aria-[current=page]:border-action aria-[current=page]:text-ink"
       >Demo</a>
 
       {#each links as link (link.href)}
@@ -69,7 +69,7 @@
         </button>
       {:else}
         <a href={resolve('/login')} aria-current={isCurrent(resolve('/login')) ? 'page' : undefined} class={[linkClass, 'inline-flex']}>Log in</a>
-        <a href={resolve('/signup')} class="inline-flex min-h-10 items-center whitespace-nowrap rounded-control bg-action px-4 text-sm font-medium text-white">Sign up</a>
+        <a href={resolve('/signup')} class="inline-flex min-h-11 items-center whitespace-nowrap rounded-control bg-action px-4 text-sm font-medium text-white">Sign up</a>
       {/if}
     </div>
   </div>

@@ -8,7 +8,7 @@
   import type { QueueLookup } from '#lib/queue.ts';
   import { activeTicket } from '#lib/active-ticket.svelte.ts';
 
-  let { data } = $props();
+  import { demoSession } from '#lib/demo-session.svelte.ts';
 
   let lookup = $state<QueueLookup>({ state: 'loading' });
   let joining = $state(false);
@@ -39,7 +39,7 @@
     if (joining || lookup.state !== 'found') return;   // blocks double submit
     joining = true; joinError = '';
     try {
-      const ticket = await joinQueue(lookup.queue.id, data.user.id);
+      const ticket = await joinQueue(lookup.queue.id, 'demo-customer');
       activeTicket.current = { queue: lookup.queue, ticket };
       await goto(resolve('/demo/ticket'));
     } catch (e) {
@@ -69,7 +69,7 @@
       <h1 class="sr-only">Join {lookup.queue.name}</h1>
       <QueueSummary queue={lookup.queue} />
       <div class="rounded-control border border-line bg-white p-5">
-        <p class="text-sm">Joining as <strong>{data.user.name}</strong></p>
+        <p class="text-sm">Joining as <strong>{demoSession.name}</strong></p>
         {#if blocked}
           <p class="mt-3 text-sm text-muted">{blocked}</p>
         {:else}

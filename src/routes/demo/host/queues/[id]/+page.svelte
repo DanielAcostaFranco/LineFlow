@@ -63,7 +63,7 @@
     } catch {
       statusError = `Couldn’t change the status to ${labels[status].toLowerCase()}.`;
       lastStatusAttempt = status;
-    } finally { statusSaving = false; }
+    } finally { statusSaving = false; failNextSave = false; }
   }
   let lastStatusAttempt = $state<HostQueueStatus>('open');
 

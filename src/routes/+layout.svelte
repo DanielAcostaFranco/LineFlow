@@ -6,7 +6,7 @@
   let { children, data } = $props();
 </script>
 
-<a href="#main" class="sr-only bg-white p-2 focus:not-sr-only">Skip to content</a>
+<a href="#main" class="sr-only bg-white p-2 focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50">Skip to content</a>
 <Navigation user={data.user} />
 <main id="main" tabindex="-1" class="mx-auto max-w-5xl px-5 py-10 sm:py-16">
   <!-- Any signed-in user with an unverified email (customers, hosts, admins) sees this until they verify. -->
