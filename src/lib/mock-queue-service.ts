@@ -36,3 +36,13 @@ export async function joinQueue(code: string, userId: string): Promise<QueueTick
   q.waitingCount = position;
   return ticket;
 }
+
+/** Keep host-created and edited queues available to the customer mock in this tab. */
+export function updateMockQueue(queue: Pick<Queue, 'id' | 'name' | 'status' | 'capacity' | 'waitingCount' | 'avgServiceMinutes'>) {
+  queues[queue.id] = { ...campus, organization: 'Demo business', ...queue };
+}
+
+export function releaseMockPlace(queueId: string) {
+  const queue = queues[queueId];
+  if (queue) queue.waitingCount = Math.max(0, queue.waitingCount - 1);
+}

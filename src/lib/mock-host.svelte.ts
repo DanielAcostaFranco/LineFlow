@@ -1,3 +1,4 @@
+import { updateMockQueue } from './mock-queue-service';
 // Mock host data and sign-in for UI 06. No real authentication, permissions or database writes.
 export type HostQueueStatus = 'open' | 'paused' | 'closed';
 
@@ -49,6 +50,7 @@ export async function createHostQueue(name: string, capacity: number): Promise<H
   const id = name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) + String(queues.length + 1);
   const queue: HostQueue = { id, name, status: 'closed', capacity, waitingCount: 0, servingCount: 0, avgServiceMinutes: 5 };
   queues = [...queues, queue];
+  updateMockQueue(queue);
   return { ...queue };
 }
 
@@ -93,6 +95,7 @@ export async function saveHostQueue(next: HostQueue, failNext = false): Promise<
   await delay(700);
   if (failNext) throw new Error('save');
   queues = queues.map((q) => (q.id === next.id ? { ...next } : q));
+  updateMockQueue(next);
   return { ...next };
 }
 

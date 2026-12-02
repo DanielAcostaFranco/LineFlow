@@ -14,9 +14,13 @@
 <svelte:head><title>Demo | LineFlow</title></svelte:head>
 
 <section class="mx-auto max-w-2xl">
-  <h1 class="text-3xl font-medium tracking-tight">Demo</h1>
-  <p class="mt-2 text-muted">Sample data. No account needed.</p>
+  <h1 class="text-3xl font-medium tracking-tight">Your place in line. Your time back.</h1>
+  <p class="mt-2 text-muted">Try the complete journey with sample data.</p>
 
+  <div class="mt-6 flex flex-wrap gap-3">
+    <a href="/demo/login" class="inline-flex min-h-11 items-center rounded-control bg-action px-4 font-medium text-white">Join a queue</a>
+    <a href="/demo/login?role=host" class="inline-flex min-h-11 items-center rounded-control border border-line bg-white px-4">I’m a host</a>
+  </div>
   <ul class="mt-8 divide-y divide-line overflow-hidden rounded-control border border-line bg-white">
     {#each demos as demo (demo.title)}
       <li>

@@ -19,4 +19,4 @@
 </script>
 
 <Button {variant} onclick={share}>Share queue</Button>
-{#if message}<p role="status" class="basis-full text-sm text-muted">{message}</p>{/if}
+{#if message}<p role="status" class="basis-full min-w-0 break-all text-sm text-muted">{message}</p>{/if}

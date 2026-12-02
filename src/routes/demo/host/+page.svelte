@@ -50,7 +50,7 @@
   }
 
   // Demo only: "Sign out" just leaves the demo.
-  function signOut() { goto(resolve('/demo')); }
+  function signOut() { hostSession.name = null; goto(resolve('/demo')); }
 </script>
 
 <svelte:head><title>Host dashboard | LineFlow</title></svelte:head>
@@ -58,7 +58,7 @@
   <HostShell hostName={hostSession.name} onsignout={signOut}>
     <section id="overview" aria-labelledby="overview-heading">
       <h1 id="overview-heading" class="text-3xl font-medium tracking-tight">Your queues</h1>
-      <dl class="mt-5 grid grid-cols-3 gap-3" aria-busy={view.state === 'loading'}>
+      <dl class="mt-5 grid grid-cols-1 gap-3 min-[390px]:grid-cols-3" aria-busy={view.state === 'loading'}>
         {#each [['Open queues', summary.open], ['Waiting', summary.waiting], ['Being served', summary.serving]] as [label, value] (label)}
           <div class="rounded-control border border-line bg-white p-4">
             <dt class="text-sm text-muted">{label}</dt>
@@ -94,7 +94,7 @@
     <section id="create-queue" aria-labelledby="create-heading" class="mt-8 rounded-control border border-line bg-white p-5">
       <h2 id="create-heading" class="text-xl font-medium">New queue</h2>
       <p class="mt-1 text-sm text-muted">New queues start closed. Open them when you’re ready.</p>
-      <form novalidate onsubmit={create} class="mt-4 grid gap-4 sm:grid-cols-[1fr_10rem_auto] sm:items-start">
+      <form novalidate onsubmit={create} class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_7rem_auto] sm:items-start">
         <div><TextField id="queue-name" label="Queue name" bind:value={name} error={formErrors.name} /></div>
         <div><TextField id="queue-capacity" label="Capacity" inputmode="numeric" bind:value={capacity} error={formErrors.capacity} /></div>
         <Button type="submit" class="sm:mt-7" loading={creating} loadingLabel="Creating…">Create queue</Button>
