@@ -238,12 +238,13 @@
                   </div>
                 </fieldset>
               {:else}
-                <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div class="mt-2 text-sm">
                   <p class={queue.hostIds.length ? 'text-muted' : 'text-red-800'}>
                     {queue.hostIds.length ? 'Hosts: ' + queue.hostIds.map(nameOf).join(', ') : 'No hosts assigned'}
                   </p>
+                  <!-- Actions always sit bottom-right of the card, whatever the width. -->
+                  <div class="mt-1 flex flex-wrap justify-end gap-x-4">
                   {#if queue.status !== 'closed'}
-                    <span class="flex flex-wrap gap-4">
                       <button type="button" disabled={!canWrite || switchingId !== null} onclick={() => setOpen(queue, queue.status !== 'open')}
                         class="min-h-11 underline underline-offset-4 disabled:opacity-50">{queue.status === 'open' ? 'Pause' : 'Start'}<span class="sr-only"> {queue.name}</span></button>
                       <button type="button" disabled={!canWrite} onclick={() => startSettings(queue)}
@@ -253,11 +254,11 @@
                         class="min-h-11 underline underline-offset-4 disabled:opacity-50">Assign hosts<span class="sr-only"> for {queue.name}</span></button>
                       <button type="button" disabled={!canWrite} onclick={() => askDelete(queue)}
                         class="min-h-11 text-red-800 underline underline-offset-4 disabled:opacity-50">Delete<span class="sr-only"> {queue.name}</span></button>
-                    </span>
                   {:else}
                     <button type="button" disabled={!canWrite} onclick={() => askDelete(queue)}
                       class="min-h-11 text-red-800 underline underline-offset-4 disabled:opacity-50">Delete<span class="sr-only"> {queue.name}</span></button>
                   {/if}
+                  </div>
                 </div>
               {/if}
             </li>
