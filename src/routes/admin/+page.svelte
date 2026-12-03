@@ -27,7 +27,7 @@
   <section id="overview" aria-labelledby="overview-heading" class="scroll-mt-4">
     <p class="text-xs font-medium tracking-[0.12em] text-muted uppercase">Admin workspace</p>
     <h1 id="overview-heading" class="mt-1 text-3xl font-medium tracking-tight">{data.organization.name}</h1>
-    <p class="mt-1 text-sm text-muted">Customer code <strong class="text-ink tracking-wider">{data.organization.publicCode}</strong></p>
+    <p class="mt-1 text-sm text-muted">Organization code <strong class="text-ink tracking-wider">{data.organization.publicCode}</strong></p>
     {#if !canWrite}
       <p class="mt-4 rounded-control border border-line bg-sage p-3 text-sm">Verify your email to make changes. Until then you can view your team and queues.</p>
     {/if}

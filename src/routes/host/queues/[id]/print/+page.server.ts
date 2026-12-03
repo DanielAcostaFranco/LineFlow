@@ -5,7 +5,7 @@ import { getQueueDetail, QueueError } from '../../../../../lib/server/queue-doma
 import { deps } from '../../../../../lib/server/queue-repository';
 import type { PageServerLoad } from './$types';
 
-/** A printable sign for the counter: QR code, line name and business code. */
+/** A printable sign for the counter: QR code, line name and organization code. */
 export const load: PageServerLoad = async (event) => {
 	try {
 		const detail = await getQueueDetail(deps, actorFrom(event), event.params.id);
