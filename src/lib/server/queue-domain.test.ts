@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addMember, createOrganization, removeMember } from './organization-domain';
 import {
-  advanceNext, assignHosts, completeEntry, createQueue, getQueueDetail, joinQueue, leaveQueue,
+  advanceNext, assignHosts, completeEntry, createQueue, deleteQueue, getQueueDetail, joinQueue, leaveQueue,
   listQueues, removeEntry, transitionQueue, updateQueue
 } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
@@ -184,5 +184,39 @@ describe('turns', () => {
     const { entry } = await joinQueue(world.deps, await actor('cam'), queueId);
     await transitionQueue(world.deps, await actor('ana'), queueId, 'closed');
     expect(world.entries.get(entry.id)).toMatchObject({ status: 'closed', closedReason: 'queue_closed' });
+  });
+});
+
+describe('per-queue access and deletion', () => {
+  let queueId: string;
+  beforeEach(async () => {
+    queueId = (await setup()).id;
+    world.addUser('stu', 'stu@cs.byu.edu');
+    world.addUser('unv', 'unv@byu.edu', false);
+    await transitionQueue(world.deps, await actor('ana'), queueId, 'open');
+  });
+
+  it('lets admins edit name, visibility and who can join; hosts cannot', async () => {
+    const queue = await updateQueue(world.deps, await actor('ana'), queueId, { name: 'Help desk', visibility: 'private', customerAccess: 'account' });
+    expect(queue).toMatchObject({ name: 'Help desk', visibility: 'private', customerAccess: 'account' });
+    await expectError(updateQueue(world.deps, await actor('hal'), queueId, { customerAccess: 'guest' }), 400, 'INVALID_INPUT');
+  });
+
+  it('limits a queue to verified emails on its domains', async () => {
+    await expectError(updateQueue(world.deps, await actor('ana'), queueId, { customerAccess: 'organization_email' }), 400, 'EMAIL_DOMAIN_REQUIRED');
+    await updateQueue(world.deps, await actor('ana'), queueId, { customerAccess: 'organization_email', allowedEmailDomains: ['@BYU.edu'] });
+    expect((await world.deps.queues.getQueue(queueId))?.allowedEmailDomains).toEqual(['byu.edu']);
+    await expectError(joinQueue(world.deps, await actor('cam'), queueId), 403, 'EMAIL_DOMAIN_NOT_ALLOWED');
+    await expectError(joinQueue(world.deps, await world.actorFor('unv', false), queueId), 403, 'EMAIL_NOT_VERIFIED');
+    await expectError(joinQueue(world.deps, { ...(await actor('cam')), isGuest: true }, queueId, { name: 'G' }), 401, 'ACCOUNT_REQUIRED');
+    expect((await joinQueue(world.deps, await actor('stu'), queueId)).entry.status).toBe('waiting');
+  });
+
+  it('lets only admins delete a queue, with its entries', async () => {
+    await joinQueue(world.deps, await actor('cam'), queueId);
+    await expectError(deleteQueue(world.deps, await actor('hal'), queueId), 403, 'FORBIDDEN');
+    await deleteQueue(world.deps, await actor('ana'), queueId);
+    expect(await world.deps.queues.getQueue(queueId)).toBeNull();
+    expect([...world.entries.values()].filter((e) => e.queueId === queueId)).toHaveLength(0);
   });
 });

@@ -19,6 +19,10 @@ export function createMemoryDeps() {
     async createQueue(queue) { queues.set(queue.id, copy(queue)); },
     async getQueue(id) { return copy(queues.get(id) ?? null); },
     async updateQueue(queue) { queues.set(queue.id, copy(queue)); },
+    async deleteQueue(id) {
+      for (const [entryId, entry] of entries) if (entry.queueId === id) entries.delete(entryId);
+      queues.delete(id);
+    },
     async listQueuesForOrganization(organizationId) { return [...queues.values()].filter((q) => q.organizationId === organizationId).map(copy); },
     async listQueuesForHost(organizationId, userId) {
       return [...queues.values()].filter((q) => q.organizationId === organizationId && q.hostIds.includes(userId)).map(copy);

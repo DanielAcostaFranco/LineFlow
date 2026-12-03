@@ -2,7 +2,8 @@
 export interface PublicQueueView {
   queue: {
     id: string; name: string; status: 'open' | 'paused' | 'closed'; capacity: number; serviceSlots: number;
-    averageServiceMinutes: number; customerAccess: 'guest' | 'account' | 'verified_account';
+    averageServiceMinutes: number; customerAccess: 'guest' | 'account' | 'verified_account' | 'organization_email';
+    allowedEmailDomains: string[];
   };
   organization: { name: string; logo: string | null };
   waitingCount: number;

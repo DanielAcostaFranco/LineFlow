@@ -69,6 +69,10 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
     async createQueue(queue) { await queues.insertOne(toDoc(queue)); },
     async getQueue(id) { return fromDoc<QueueRecord>(await queues.findOne({ _id: id })); },
     async updateQueue(queue) { await queues.replaceOne({ _id: queue.id }, toDoc(queue)); },
+    async deleteQueue(id) {
+      await entries.deleteMany({ queueId: id });
+      await queues.deleteOne({ _id: id });
+    },
     async listQueuesForOrganization(organizationId) {
       return fromDocs<QueueRecord>(await queues.find({ organizationId }).sort({ createdAt: 1 }).toArray());
     },

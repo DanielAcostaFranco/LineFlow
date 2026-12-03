@@ -433,7 +433,7 @@ export async function prepareAccountDeletion(deps: OrganizationDeps, userId: str
 // ---------------------------------------------------------------------------
 
 /**
- * The business behind a customer code (like "YVYS7W") and its public queues that aren't closed.
+ * The business behind an organization code (like "YVYS7W") and its public queues that aren't closed.
  * Private queues are only reachable through their own link, so they are never listed.
  */
 export async function findBusinessByCode(deps: OrganizationDeps, rawCode: string) {

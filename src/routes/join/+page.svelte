@@ -46,7 +46,7 @@
     <p class="mt-2 text-muted">Enter the code the business gave you, or scan their QR code.</p>
     <form method="GET" class="mt-6 space-y-4">
       <div>
-        <label for="code" class="block text-sm font-medium">Business code</label>
+        <label for="code" class="block text-sm font-medium">Organization code</label>
         <input id="code" name="code" value={data.code} autocomplete="off" autocapitalize="characters" spellcheck="false"
           placeholder="e.g. YVYS7W" required maxlength="12" aria-invalid={data.problem ? true : undefined}
           aria-describedby={data.problem ? 'code-error' : undefined}

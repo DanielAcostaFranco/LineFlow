@@ -129,11 +129,29 @@
 <a href={resolve('/host/dashboard')} class="inline-flex min-h-11 items-center text-sm underline underline-offset-4">← All queues</a>
 <p class="sr-only" role="status" aria-live="polite">{announcement}</p>
 
-<header class="mt-2 flex flex-wrap items-center gap-3">
-  <h1 class="text-3xl font-medium tracking-tight">{queue.name}</h1>
-  <StatusBadge label={statusLabels[queue.status]} />
-  {#if queue.visibility === 'private'}<span class="text-sm text-muted">Private</span>{/if}
+<header class="mt-2 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center gap-3">
+    <h1 class="text-3xl font-medium tracking-tight">{queue.name}</h1>
+    <StatusBadge label={statusLabels[queue.status]} />
+    {#if queue.visibility === 'private'}<span class="text-sm text-muted">Private</span>{/if}
+  </div>
+  {#if queue.status !== 'closed'}
+    <div class="flex flex-wrap gap-2" role="group" aria-label="Queue status">
+      <Button variant={queue.status === 'open' ? 'secondary' : 'primary'} disabled={busy || !online || queue.status === 'open'}
+        onclick={() => act(post(`/api/queues/${queue.id}/open`), 'Queue started. Customers can join.')}>Start</Button>
+      <Button variant="secondary" disabled={busy || !online || queue.status !== 'open'}
+        onclick={() => act(post(`/api/queues/${queue.id}/pause`), 'Queue paused. No new customers can join.')}>Pause</Button>
+      {#if detail.canAdminister}
+        <Button variant="secondary" disabled={busy || !online} onclick={() => closeDialog?.open()}>Close</Button>
+      {/if}
+    </div>
+  {/if}
 </header>
+<p class="mt-1 text-sm text-muted">
+  {queue.status === 'closed' ? 'This queue is closed for good.'
+    : queue.status === 'open' ? 'Accepting new customers.'
+    : 'Paused: no new customers can join. People in line keep their place and you can keep calling them.'}
+</p>
 
 {#if !online}<p role="alert" class="mt-4 rounded-control border border-line bg-sage p-3">You’re offline. Reconnect to save changes.</p>{/if}
 <div class="mt-4"><FormAlert message={error} /></div>
@@ -142,7 +160,7 @@
   <section aria-labelledby="service-heading" class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 id="service-heading" class="text-xl font-medium">At the counter</h2>
-      <span class="text-sm text-muted">{detail.called.length} / {queue.serviceSlots} slots in use</span>
+      <span class="text-sm text-muted">{detail.called.length} / {queue.serviceSlots} staff busy</span>
     </div>
 
     {#each detail.called as person (person.id)}
@@ -178,7 +196,7 @@
         onclick={() => act(post(`/api/queues/${queue.id}/next`), 'Next customer called.')}>Call next</Button>
       <p class="text-sm text-muted">
         {#if detail.waiting.length === 0}No one is waiting.
-        {:else if slotsFull}All slots are in use. Complete or remove someone first.
+        {:else if slotsFull}All staff are busy. Complete or remove someone first.
         {:else}{detail.waiting[0].ticketCode} is next.{/if}
       </p>
     </div>
@@ -207,26 +225,6 @@
   </section>
 
   <aside aria-label="Queue controls" class="space-y-4">
-    <section aria-labelledby="status-heading" class="rounded-control border border-line bg-white p-5">
-      <h2 id="status-heading" class="font-medium">Queue status</h2>
-      {#if queue.status === 'closed'}
-        <p class="mt-3 text-sm text-muted">This queue is closed for good.</p>
-      {:else}
-        <div class="mt-3 flex flex-wrap gap-2">
-          <Button variant={queue.status === 'open' ? 'secondary' : 'primary'} disabled={busy || !online || queue.status === 'open'}
-            onclick={() => act(post(`/api/queues/${queue.id}/open`), 'Queue started. Customers can join.')}>Start</Button>
-          <Button variant="secondary" disabled={busy || !online || queue.status !== 'open'}
-            onclick={() => act(post(`/api/queues/${queue.id}/pause`), 'Queue paused. No new customers can join.')}>Pause</Button>
-          {#if detail.canAdminister}
-            <Button variant="secondary" disabled={busy || !online} onclick={() => closeDialog?.open()}>Close</Button>
-          {/if}
-        </div>
-        <p class="mt-3 text-sm text-muted">
-          {queue.status === 'open' ? 'Accepting new customers.' : 'Paused: no new customers can join. People in line keep their place and you can keep calling them.'}
-        </p>
-      {/if}
-    </section>
-
     <section aria-labelledby="share-heading" class="rounded-control border border-line bg-white p-5">
       <h2 id="share-heading" class="font-medium">Share with customers</h2>
       <div class="mx-auto mt-3 w-40 [&_svg]:h-auto [&_svg]:w-full" role="img" aria-label="QR code to join {queue.name}">{@html data.share.qr}</div>
@@ -255,7 +253,7 @@
       <h2 id="settings-heading" class="font-medium">Settings</h2>
       <form novalidate class="mt-3 space-y-3" onsubmit={saveSettings}>
         <div><TextField id="capacity" label="Maximum people in line" inputmode="numeric" bind:value={capacity} error={settingsErrors.capacity} oninput={() => (settingsSaved = '')} /></div>
-        <div><TextField id="slots" label="People served at once" inputmode="numeric" bind:value={slots} error={settingsErrors.slots} oninput={() => (settingsSaved = '')} /></div>
+        <div><TextField id="slots" label="Staff serving" hint="How many people help customers at the same time." inputmode="numeric" bind:value={slots} error={settingsErrors.slots} oninput={() => (settingsSaved = '')} /></div>
         <div><TextField id="minutes" label="Estimated minutes each" inputmode="decimal" bind:value={minutes} error={settingsErrors.minutes} oninput={() => (settingsSaved = '')} /></div>
         <div class="flex items-center gap-3">
           <Button type="submit" variant="secondary" disabled={busy || !online || queue.status === 'closed'}>Save settings</Button>
