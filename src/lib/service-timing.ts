@@ -1,6 +1,6 @@
 /** Pure frontend timing rules. Production must use server-authoritative timestamps. */
 export const SAMPLE_WINDOW = 20;
-export const MIN_SAMPLES = 5;
+export const MIN_SAMPLES = 3;
 export interface ServiceSample { ticket: string; startedAt: number; endedAt: number }
 export interface DailyCutoff { date: string; closesAt: number; cutoffAt: number; averageMinutes: number }
 
