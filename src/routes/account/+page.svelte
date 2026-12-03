@@ -135,6 +135,27 @@
     }
   }
 
+  // ---- Log out ----
+  let loggingOut = $state(false);
+  let logoutMessage = $state('');
+
+  async function logOut() {
+    loggingOut = true;
+    logoutMessage = '';
+    try {
+      const { error } = await authClient.signOut();
+      if (error) {
+        logoutMessage = 'Unable to log out. Please try again.';
+        return;
+      }
+      await goto(resolve('/'), { invalidateAll: true });
+    } catch {
+      logoutMessage = networkErrorMessage();
+    } finally {
+      loggingOut = false;
+    }
+  }
+
   // ---- Delete ----
   let deleteDialog = $state<HTMLDialogElement>();
   let deletePassword = $state('');
@@ -245,6 +266,13 @@
       {/if}
     </section>
   {/if}
+
+  <section class={section} aria-labelledby="logout-heading">
+    <h2 id="logout-heading" class="text-lg font-medium">Log out</h2>
+    <p class="mt-2 text-sm text-muted">Signed in as {data.profile.email}.</p>
+    <div class="mt-4"><Button variant="secondary" onclick={logOut} loading={loggingOut} loadingLabel="Logging out…">Log out</Button></div>
+    <div class="mt-3"><FormAlert message={logoutMessage} /></div>
+  </section>
 
   <section class="rounded-control border border-red-200 bg-white p-6" aria-labelledby="delete-heading">
     <h2 id="delete-heading" class="text-lg font-medium">Delete account</h2>

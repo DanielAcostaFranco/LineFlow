@@ -12,7 +12,12 @@
   let menuOpen = $state(false);
   let menuButton: HTMLButtonElement;
   const menuId = $props.id();
-  $effect(() => { page.url.pathname; menuOpen = false; });
+  $effect(() => { page.url.pathname; menuOpen = false; accountOpen = false; });
+
+  // Desktop account menu: the avatar opens Settings / Log out. (On mobile they sit in the main menu.)
+  let accountOpen = $state(false);
+  let accountRoot = $state<HTMLDivElement>();
+  let accountButton = $state<HTMLButtonElement>();
 
   // The product's real destinations per role. Screens still on sample data live under /demo.
   let links = $derived.by(() => {
@@ -43,9 +48,14 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => {
-  if (event.key === 'Escape' && menuOpen) { menuOpen = false; menuButton?.focus(); }
-}} />
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key !== 'Escape') return;
+    if (accountOpen) { accountOpen = false; accountButton?.focus(); }
+    else if (menuOpen) { menuOpen = false; menuButton?.focus(); }
+  }}
+  onpointerdown={(event) => { if (accountOpen && !accountRoot?.contains(event.target as Node)) accountOpen = false; }}
+/>
 
 <header class="border-b border-line bg-canvas">
   <nav aria-label="Main" class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
@@ -69,15 +79,45 @@
       {/each}
       <div class="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-3 sm:mt-0 sm:ml-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-4">
         {#if user}
-          <a href={resolve('/account')} aria-current={isCurrent(resolve('/account')) ? 'page' : undefined} aria-label="Settings" class={[linkClass, 'gap-2']}>
-            <span aria-hidden="true" class="grid size-7 place-content-center overflow-hidden rounded-control bg-sage text-xs text-action">
+          {#snippet avatar(size: string)}
+            <span aria-hidden="true" class={['grid shrink-0 place-content-center overflow-hidden rounded-full border border-line bg-sage text-xs font-medium text-action', size]}>
               {#if user.image}<img src={user.image} alt="" class="size-full object-cover" />{:else}{initial}{/if}
             </span>
-            <span>Settings</span>
-          </a>
-          <button type="button" class={[linkClass, 'disabled:opacity-50']} onclick={signOut} disabled={pending}>
-            {pending ? 'Logging out…' : 'Log out'}
-          </button>
+          {/snippet}
+
+          <!-- Mobile (inside the Menu panel): who you are, then Settings and Log out. -->
+          <div class="flex w-full flex-col gap-1 sm:hidden">
+            <div class="flex items-center gap-3 px-3 py-2">
+              {@render avatar('size-8')}
+              <div class="min-w-0 text-sm">
+                {#if user.name}<p class="truncate font-medium">{user.name}</p>{/if}
+                <p class="truncate text-muted">{user.email}</p>
+              </div>
+            </div>
+            <a href={resolve('/account')} aria-current={isCurrent(resolve('/account')) ? 'page' : undefined} class={linkClass}>Settings</a>
+            <button type="button" class={[linkClass, 'disabled:opacity-50']} onclick={signOut} disabled={pending}>{pending ? 'Logging out…' : 'Log out'}</button>
+          </div>
+
+          <!-- Desktop: the avatar is the account menu. -->
+          <div class="relative hidden sm:block" bind:this={accountRoot}>
+            <button bind:this={accountButton} type="button" aria-label="Account menu" aria-expanded={accountOpen} aria-controls="account-menu"
+              class={['grid size-11 place-content-center rounded-full transition-colors hover:bg-sage', accountOpen && 'bg-sage']}
+              onclick={() => (accountOpen = !accountOpen)}>
+              {@render avatar('size-8')}
+            </button>
+            {#if accountOpen}
+              <div id="account-menu" class="absolute right-0 top-full z-50 mt-2 w-60 rounded-control border border-line bg-white py-2 text-sm shadow-lg">
+                <div class="border-b border-line px-4 pb-3 pt-1">
+                  {#if user.name}<p class="truncate font-medium">{user.name}</p>{/if}
+                  <p class="truncate text-muted">{user.email}</p>
+                </div>
+                <a href={resolve('/account')} aria-current={isCurrent(resolve('/account')) ? 'page' : undefined}
+                  class="mt-1 flex min-h-11 items-center px-4 hover:bg-sage aria-[current=page]:font-medium">Settings</a>
+                <button type="button" onclick={signOut} disabled={pending}
+                  class="flex min-h-11 w-full items-center px-4 text-left hover:bg-sage disabled:opacity-50">{pending ? 'Logging out…' : 'Log out'}</button>
+              </div>
+            {/if}
+          </div>
         {:else}
           <a href={resolve('/login')} aria-current={isCurrent(resolve('/login')) ? 'page' : undefined} class={linkClass}>Log in</a>
           <a href={resolve('/signup')} aria-current={isCurrent(resolve('/signup')) ? 'page' : undefined} class="inline-flex min-h-11 items-center justify-center rounded-control bg-action px-4 text-sm font-medium text-white transition-colors hover:bg-ink">Sign up</a>
