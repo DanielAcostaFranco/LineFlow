@@ -208,7 +208,7 @@
                   <div><TextField id="edit-name" label="Queue name" bind:value={edit.name} error={editErrors.name} /></div>
                   <div class="grid gap-3 sm:grid-cols-3">
                     <div><TextField id="edit-capacity" label="Capacity" inputmode="numeric" bind:value={edit.capacity} error={editErrors.capacity} /></div>
-                    <div><TextField id="edit-slots" label="Served at once" inputmode="numeric" bind:value={edit.slots} error={editErrors.slots} /></div>
+                    <div><TextField id="edit-slots" label="Staff serving" inputmode="numeric" bind:value={edit.slots} error={editErrors.slots} /></div>
                     <div><TextField id="edit-minutes" label="Minutes each" inputmode="decimal" bind:value={edit.minutes} error={editErrors.minutes} /></div>
                   </div>
                   <div class="grid gap-3 sm:grid-cols-2">

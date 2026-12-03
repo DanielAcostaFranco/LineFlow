@@ -388,7 +388,7 @@ export async function updateQueue(deps: Deps, actor: Actor, queueId: string, raw
     throw new QueueError(409, 'CAPACITY_TOO_SMALL', `Capacity cannot be below the ${active} people currently in line.`);
   }
   if (changes.serviceSlots !== undefined && changes.serviceSlots < called) {
-    throw new QueueError(409, 'SERVICE_SLOTS_TOO_SMALL', 'Service slots cannot be below the number of called entries.');
+    throw new QueueError(409, 'SERVICE_SLOTS_TOO_SMALL', 'Staff serving can’t be fewer than the people being served right now.');
   }
   const next = { ...queue, ...changes, updatedAt: now() };
   assertDomainsFor(next);
@@ -519,7 +519,7 @@ export async function advanceNext(deps: Deps, actor: Actor, queueId: string): Pr
   if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'This queue is closed.');
   const entries = await deps.queues.listEntries(queueId);
   if (entries.filter((entry) => entry.status === 'called').length >= queue.serviceSlots) {
-    throw new QueueError(409, 'SERVICE_SLOTS_FULL', 'Complete or remove a called customer first, or add a service slot.');
+    throw new QueueError(409, 'SERVICE_SLOTS_FULL', 'All staff are busy. Complete or remove someone first, or add staff.');
   }
   const next = entries.filter((entry) => entry.status === 'waiting').sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))[0];
   if (!next) throw new QueueError(409, 'QUEUE_EMPTY', 'There are no waiting customers.');

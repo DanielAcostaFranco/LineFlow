@@ -142,7 +142,7 @@
   <section aria-labelledby="service-heading" class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 id="service-heading" class="text-xl font-medium">At the counter</h2>
-      <span class="text-sm text-muted">{detail.called.length} / {queue.serviceSlots} slots in use</span>
+      <span class="text-sm text-muted">{detail.called.length} / {queue.serviceSlots} staff busy</span>
     </div>
 
     {#each detail.called as person (person.id)}
@@ -178,7 +178,7 @@
         onclick={() => act(post(`/api/queues/${queue.id}/next`), 'Next customer called.')}>Call next</Button>
       <p class="text-sm text-muted">
         {#if detail.waiting.length === 0}No one is waiting.
-        {:else if slotsFull}All slots are in use. Complete or remove someone first.
+        {:else if slotsFull}All staff are busy. Complete or remove someone first.
         {:else}{detail.waiting[0].ticketCode} is next.{/if}
       </p>
     </div>
@@ -255,7 +255,7 @@
       <h2 id="settings-heading" class="font-medium">Settings</h2>
       <form novalidate class="mt-3 space-y-3" onsubmit={saveSettings}>
         <div><TextField id="capacity" label="Maximum people in line" inputmode="numeric" bind:value={capacity} error={settingsErrors.capacity} oninput={() => (settingsSaved = '')} /></div>
-        <div><TextField id="slots" label="People served at once" inputmode="numeric" bind:value={slots} error={settingsErrors.slots} oninput={() => (settingsSaved = '')} /></div>
+        <div><TextField id="slots" label="Staff serving" hint="How many people help customers at the same time." inputmode="numeric" bind:value={slots} error={settingsErrors.slots} oninput={() => (settingsSaved = '')} /></div>
         <div><TextField id="minutes" label="Estimated minutes each" inputmode="decimal" bind:value={minutes} error={settingsErrors.minutes} oninput={() => (settingsSaved = '')} /></div>
         <div class="flex items-center gap-3">
           <Button type="submit" variant="secondary" disabled={busy || !online || queue.status === 'closed'}>Save settings</Button>
