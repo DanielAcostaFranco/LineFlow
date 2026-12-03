@@ -60,9 +60,21 @@
     });
   }
 
+  const iAmOwner = $derived(members.some((m) => m.userId === myId && m.isOwner));
+
+  function requestTransfer(member: AdminMember) {
+    ask({
+      title: `Make ${member.name || member.email} the owner?`,
+      message: `They’ll own ${organizationName}. You’ll stay an admin, and after this you can change your own role or leave.`,
+      label: 'Transfer ownership',
+      act: () => run(() => adminRequest('POST', '/api/organization/transfer-ownership', { userId: member.userId }),
+        `${member.name || member.email} is now the owner.`)
+    });
+  }
+
   function lockReason(member: AdminMember) {
     if (member.userId === myId) return 'You can’t change your own role.';
-    if (member.isOwner) return 'The owner always stays an admin.';
+    if (member.isOwner) return 'The owner always stays an admin. They can transfer ownership to another admin.';
     return '';
   }
 
@@ -161,7 +173,11 @@
               </select>
             {/if}
           </div>
-          <div>
+          <div class="flex flex-wrap gap-x-4 sm:flex-col sm:items-start">
+            {#if iAmOwner && !locked && member.role === 'admin'}
+              <button type="button" disabled={!canWrite || busy} onclick={() => requestTransfer(member)}
+                class="min-h-11 text-left text-sm underline underline-offset-4 disabled:opacity-50">Make owner<span class="sr-only"> {member.name || member.email}</span></button>
+            {/if}
             {#if !locked}
               <button type="button" disabled={!canWrite || busy} onclick={() => requestRemove(member)}
                 class="min-h-11 text-sm underline underline-offset-4 disabled:opacity-50">Remove<span class="sr-only"> {member.name || member.email}</span></button>
