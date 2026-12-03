@@ -22,7 +22,12 @@
   // The product's real destinations per role. Screens still on sample data live under /demo.
   let links = $derived.by(() => {
     if (!user) return [{ href: resolve('/business'), label: 'For business', wide: true }];
-    if (user.role === 'admin') return [{ href: resolve('/admin'), label: 'Dashboard', wide: false }];
+    if (user.role === 'admin') {
+      return [
+        { href: resolve('/admin'), label: 'Dashboard', wide: false },
+        { href: resolve('/host/dashboard'), label: 'Run queues', wide: false }
+      ];
+    }
     if (user.role === 'host') return [{ href: resolve('/host/dashboard'), label: 'My queues', wide: false }];
     return [{ href: resolve('/join'), label: 'Join a queue', wide: false }];
   });

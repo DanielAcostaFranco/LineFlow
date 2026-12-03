@@ -34,6 +34,20 @@
     } finally { savingHosts = false; }
   }
 
+  // ---- Start / pause right from the list ----
+  let switchingId = $state<string | null>(null);
+  async function setOpen(queue: AdminQueue, open: boolean) {
+    if (switchingId) return;
+    switchingId = queue.id; status = ''; error = '';
+    try {
+      await adminRequest('POST', `/api/queues/${queue.id}/${open ? 'open' : 'pause'}`);
+      await invalidateAll();
+      status = open ? `${queue.name} started. Customers can join.` : `${queue.name} paused. No new customers can join.`;
+    } catch (e) {
+      error = e instanceof AdminApiError ? e.message : 'Couldn’t update the queue. Try again.';
+    } finally { switchingId = null; }
+  }
+
   // ---- Create a queue ----
   let name = $state('');
   let capacity = $state('25');
@@ -120,6 +134,8 @@
                   </p>
                   {#if queue.status !== 'closed'}
                     <span class="flex flex-wrap gap-4">
+                      <button type="button" disabled={!canWrite || switchingId !== null} onclick={() => setOpen(queue, queue.status !== 'open')}
+                        class="min-h-11 underline underline-offset-4 disabled:opacity-50">{queue.status === 'open' ? 'Pause' : 'Start'}<span class="sr-only"> {queue.name}</span></button>
                       <a href={resolve('/host/queues/[id]', { id: queue.id })} class="inline-flex min-h-11 items-center underline underline-offset-4">Run queue<span class="sr-only"> {queue.name}</span></a>
                       <button type="button" disabled={!canWrite} onclick={() => startEdit(queue)}
                         class="min-h-11 underline underline-offset-4 disabled:opacity-50">Assign hosts<span class="sr-only"> for {queue.name}</span></button>

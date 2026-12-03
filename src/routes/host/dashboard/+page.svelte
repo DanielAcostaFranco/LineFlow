@@ -20,7 +20,7 @@
   });
 </script>
 
-<svelte:head><title>Host dashboard | LineFlow</title></svelte:head>
+<svelte:head><title>{data.staff.role === 'admin' ? 'Run queues' : 'Host dashboard'} | LineFlow</title></svelte:head>
 <HostShell hostName={data.staff.name}>
   <section id="overview" aria-labelledby="overview-heading">
     <h1 id="overview-heading" class="text-3xl font-medium tracking-tight">Your queues</h1>
