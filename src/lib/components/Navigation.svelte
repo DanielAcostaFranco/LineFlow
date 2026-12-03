@@ -25,7 +25,7 @@
     if (user.role === 'admin') {
       return [
         { href: resolve('/admin'), label: 'Dashboard', wide: false },
-        { href: resolve('/host/dashboard'), label: 'Run queues', wide: false }
+        { href: resolve('/host/dashboard'), label: 'Queues', wide: false }
       ];
     }
     if (user.role === 'host') return [{ href: resolve('/host/dashboard'), label: 'My queues', wide: false }];
