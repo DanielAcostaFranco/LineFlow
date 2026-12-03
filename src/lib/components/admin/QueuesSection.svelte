@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invalidateAll } from '$app/navigation';
+  import { resolve } from '$app/paths';
   import Button from '#lib/components/Button.svelte';
   import FormAlert from '#lib/components/FormAlert.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
@@ -118,8 +119,11 @@
                     {queue.hostIds.length ? 'Hosts: ' + queue.hostIds.map(nameOf).join(', ') : 'No hosts assigned'}
                   </p>
                   {#if queue.status !== 'closed'}
-                    <button type="button" disabled={!canWrite} onclick={() => startEdit(queue)}
-                      class="min-h-11 underline underline-offset-4 disabled:opacity-50">Assign hosts<span class="sr-only"> for {queue.name}</span></button>
+                    <span class="flex flex-wrap gap-4">
+                      <a href={resolve('/host/queues/[id]', { id: queue.id })} class="inline-flex min-h-11 items-center underline underline-offset-4">Run queue<span class="sr-only"> {queue.name}</span></a>
+                      <button type="button" disabled={!canWrite} onclick={() => startEdit(queue)}
+                        class="min-h-11 underline underline-offset-4 disabled:opacity-50">Assign hosts<span class="sr-only"> for {queue.name}</span></button>
+                    </span>
                   {/if}
                 </div>
               {/if}

@@ -2,8 +2,8 @@
   import type { HostQueue } from '#lib/mock-host.svelte.ts';
   import { resolve } from '$app/paths';
   import StatusBadge from './StatusBadge.svelte';
-  /** `href` overrides where "Manage queue" goes (the demo uses /demo/host/queues/…). */
-  let { queue, href }: { queue: HostQueue; href?: string } = $props();
+  /** `href` overrides where "Manage queue" goes (the demo uses /demo/host/queues/…). `showCode` hides internal ids. */
+  let { queue, href, showCode = true }: { queue: HostQueue; href?: string; showCode?: boolean } = $props();
   const labels = { open: 'Open', paused: 'Paused', closed: 'Closed' };
   let percent = $derived(Math.min(100, Math.round((queue.waitingCount / queue.capacity) * 100)));
 </script>
@@ -12,7 +12,7 @@
   <header class="flex flex-wrap items-start justify-between gap-2">
     <div>
       <h3 id={'queue-' + queue.id} class="font-medium">{queue.name}</h3>
-      <p class="text-sm text-muted">Code {queue.id}</p>
+      {#if showCode}<p class="text-sm text-muted">Code {queue.id}</p>{/if}
     </div>
     <StatusBadge label={labels[queue.status]} />
   </header>

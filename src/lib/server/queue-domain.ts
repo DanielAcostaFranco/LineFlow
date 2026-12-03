@@ -61,6 +61,8 @@ export interface QueueEntry {
   status: EntryStatus;
   joinedAt: string;
   calledAt?: string;
+  /** When the host started serving a called customer (they arrived at the counter). */
+  serviceStartedAt?: string;
   completedAt?: string;
   skippedAt?: string;
   noShowAt?: string;
@@ -369,7 +371,9 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
       queue,
       called,
       waiting: waiting.map((entry, index) => ({ ...entry, position: index + 1 })),
-      canAdminister: isOrganizationAdmin(actor, queue.organizationId)
+      canAdminister: isOrganizationAdmin(actor, queue.organizationId),
+      timing: serviceTiming(entries, queue.averageServiceMinutes),
+      serverTime: now()
     };
   }
   const mine = entries.find((entry) => entry.customerId === actor.id && isActiveEntry(entry));
@@ -463,6 +467,46 @@ export async function advanceNext(deps: Deps, actor: Actor, queueId: string): Pr
   const next = entries.filter((entry) => entry.status === 'waiting').sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))[0];
   if (!next) throw new QueueError(409, 'QUEUE_EMPTY', 'There are no waiting customers.');
   const updated: QueueEntry = { ...next, status: 'called', calledAt: now(), handledBy: actor.id };
+  await deps.queues.updateEntry(updated);
+  return updated;
+}
+
+// ---------------------------------------------------------------------------
+// Service timing (server-authoritative)
+// ---------------------------------------------------------------------------
+
+export const TIMING_SAMPLE_WINDOW = 20;
+export const TIMING_MIN_SAMPLES = 5;
+
+/**
+ * Average minutes per customer from the latest completed services (service start, or the
+ * call when serving was never started, to completion). Until there are enough samples it
+ * falls back to the queue's configured estimate.
+ */
+export function serviceTiming(entries: QueueEntry[], initialMinutes: number) {
+  const samples = entries
+    .filter((entry) => entry.status === 'completed' && entry.completedAt && (entry.serviceStartedAt ?? entry.calledAt))
+    .map((entry) => ({
+      startedAt: Date.parse(entry.serviceStartedAt ?? entry.calledAt!),
+      endedAt: Date.parse(entry.completedAt!)
+    }))
+    .filter((sample) => Number.isFinite(sample.startedAt) && sample.endedAt > sample.startedAt)
+    .sort((a, b) => a.endedAt - b.endedAt)
+    .slice(-TIMING_SAMPLE_WINDOW);
+  const measured = samples.length >= TIMING_MIN_SAMPLES;
+  const averageMinutes = measured
+    ? samples.reduce((sum, sample) => sum + (sample.endedAt - sample.startedAt) / 60_000, 0) / samples.length
+    : initialMinutes;
+  return { averageMinutes, measured, sampleCount: samples.length, completedCount: entries.filter((e) => e.status === 'completed').length };
+}
+
+/** The called customer arrived: start their service timer. Idempotent. */
+export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
+  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Call this customer before serving them.');
+  if (entry.serviceStartedAt) return entry;
+  const updated: QueueEntry = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
   await deps.queues.updateEntry(updated);
   return updated;
 }
