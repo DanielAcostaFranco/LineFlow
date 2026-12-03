@@ -1,6 +1,8 @@
 # LineFlow brand
 
-The mark is an "L" drawn as a path that ends in a dot: the line reaching your turn.
+**Official logo:** an "L" drawn as a path that ends in a dot: the line reaching your turn.
+This is the agreed brand mark. Please don't replace it or add alternative marks to the app;
+if the logo should change, discuss it with the team first.
 
 | File | Use |
 |---|---|
