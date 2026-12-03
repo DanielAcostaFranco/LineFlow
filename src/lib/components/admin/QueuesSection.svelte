@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { invalidateAll } from '$app/navigation';
   import { resolve } from '$app/paths';
   import Button from '#lib/components/Button.svelte';
@@ -135,6 +136,13 @@
   let hostIds = $state<string[]>([]);
   let errors = $state<{ name?: string; capacity?: string; minutes?: string; domains?: string }>({});
   let creating = $state(false);
+  let showCreate = $state(false);
+
+  async function openCreate() {
+    showCreate = true; errors = {};
+    await tick();
+    document.getElementById('queue-name')?.focus();
+  }
 
   async function create(event: SubmitEvent) {
     event.preventDefault();
@@ -161,6 +169,7 @@
       await invalidateAll();
       status = `${trimmed} created. It starts paused until a host opens it.`;
       name = ''; capacity = '25'; minutes = '5'; visibility = 'public'; access = 'guest'; domains = ''; hostIds = [];
+      showCreate = false;
     } catch (e) {
       error = e instanceof AdminApiError ? e.message : 'Couldn’t create the queue. Try again.';
     } finally { creating = false; }
@@ -267,6 +276,12 @@
       {/if}
     </div>
 
+    {#if !showCreate}
+      <button type="button" onclick={openCreate} disabled={!canWrite}
+        class="flex min-h-14 w-full items-center justify-center gap-2 rounded-control border border-dashed border-muted bg-white px-4 font-medium transition-colors hover:bg-sage disabled:opacity-50">
+        <span aria-hidden="true" class="text-xl leading-none">+</span> Create a queue
+      </button>
+    {:else}
     <form novalidate onsubmit={create} aria-labelledby="create-heading" class="space-y-4 rounded-control border border-line bg-white p-5">
       <div>
         <h3 id="create-heading" class="font-medium">Create a queue</h3>
@@ -300,8 +315,12 @@
           </label>
         {/each}
       </fieldset>
-      <Button type="submit" class="w-full" loading={creating} loadingLabel="Creating…" disabled={!canWrite}>Create queue</Button>
+      <div class="flex gap-2">
+        <Button type="submit" class="flex-1" loading={creating} loadingLabel="Creating…" disabled={!canWrite}>Create queue</Button>
+        <Button variant="secondary" onclick={() => (showCreate = false)}>Cancel</Button>
+      </div>
     </form>
+    {/if}
   </div>
 </section>
 
