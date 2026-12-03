@@ -33,7 +33,7 @@
 
   function leave() {
     if (!active || !canLeave) return;
-    releaseMockPlace(active.queue.id);
+    releaseMockPlace(active.queue.id, active.ticket.number);
     update(withStatus(active.ticket, 'left'));
     heading.focus();
   }

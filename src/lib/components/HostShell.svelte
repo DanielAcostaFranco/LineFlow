@@ -3,8 +3,7 @@
   let { hostName, onsignout, children }: { hostName: string; onsignout: () => void; children: Snippet } = $props();
   const links = [
     { href: '#overview', label: 'Overview' },
-    { href: '#queues', label: 'Queues' },
-    { href: '#create-queue', label: 'New queue' }
+    { href: '#queues', label: 'Queues' }
   ];
 </script>
 

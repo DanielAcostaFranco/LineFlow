@@ -1,6 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-02T17:00:00Z'));
+});
+
 async function login(page: Page, register = false) {
   if (register) await page.getByLabel('Your name', { exact: true }).fill('Alex');
   await page.getByLabel('Email address', { exact: true }).fill('alex@example.test');
@@ -39,7 +43,7 @@ for (const width of [320, 390, 768, 1440]) {
     await page.getByRole('dialog').getByRole('button', { name: 'Leave queue', exact: true }).click();
     await expect(page.getByText('You left the queue', { exact: true })).toBeVisible();
   });
-  test(`host creation, management and failure recovery at ${width}px`, async ({ page }) => {
+  test(`host assigned queues, management and failure recovery at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/demo/host');
     await login(page);
@@ -47,18 +51,16 @@ for (const width of [320, 390, 768, 1440]) {
     await expect(page.getByText('Loading your queues…')).toBeHidden();
     await review(page);
     await page.screenshot({ path: `test-results/host-${width}.png`, fullPage: true });
-    await page.getByLabel('Queue name', { exact: true }).fill('Review queue');
-    await page.getByLabel('Capacity', { exact: true }).fill('12');
-    await page.getByRole('button', { name: 'Create queue' }).click();
-    await expect(page.getByRole('status')).toContainText('Review queue created');
+    await expect(page.getByRole('button', { name: 'Create queue' })).toHaveCount(0);
     await page.goto('/demo/host/queues/CAMPUS');
     await login(page);
     await expect(page.getByRole('heading', { name: 'Student services', exact: true })).toBeVisible();
     await review(page);
+    await page.screenshot({ path: `test-results/host-timing-${width}.png`, fullPage: true });
     await page.getByText('Demo controls (mock data)', { exact: true }).click();
     await page.getByLabel('Make the next save fail').check();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('Couldn’t change');
+    await expect(page.getByRole('alert')).toContainText('Couldn’t save');
     await page.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
