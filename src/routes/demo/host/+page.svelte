@@ -4,9 +4,8 @@
   import Button from '#lib/components/Button.svelte';
   import HostQueueCard from '#lib/components/HostQueueCard.svelte';
   import HostShell from '#lib/components/HostShell.svelte';
-  import TextField from '#lib/components/TextField.svelte';
   import {
-    createHostQueue, fetchHostQueues, hostSession, validateQueueForm,
+    fetchHostQueues, hostSession,
     type DashboardMode, type HostQueue
   } from '#lib/mock-host.svelte.ts';
 
@@ -28,26 +27,6 @@
     waiting: queues.reduce((sum, q) => sum + q.waitingCount, 0),
     serving: queues.reduce((sum, q) => sum + q.servingCount, 0)
   });
-
-  let name = $state('');
-  let capacity = $state('');
-  let formErrors = $state<{ name?: string; capacity?: string }>({});
-  let creating = $state(false);
-
-  async function create(event: SubmitEvent) {
-    event.preventDefault();
-    if (creating) return;
-    formErrors = validateQueueForm(name, capacity, queues);
-    if (formErrors.name || formErrors.capacity) {
-      document.getElementById(formErrors.name ? 'queue-name' : 'queue-capacity')?.focus();
-      return;
-    }
-    creating = true;
-    const queue = await createHostQueue(name.trim(), Number(capacity));
-    if (view.state === 'ready') view = { state: 'ready', queues: [...view.queues, queue] };
-    status = `${queue.name} created. New queues start closed.`;
-    name = ''; capacity = ''; creating = false;
-  }
 
   // Demo only: "Sign out" just leaves the demo.
   function signOut() { hostSession.name = null; goto(resolve('/demo')); }
@@ -79,7 +58,7 @@
             <Button variant="secondary" class="mt-3" onclick={() => { mode = 'normal'; load(); }}>Try again</Button>
           </div>
         {:else if view.queues.length === 0}
-          <p class="rounded-control border border-dashed border-line bg-white p-6">You don’t have any queues yet. Create your first one below.</p>
+          <p class="rounded-control border border-dashed border-line bg-white p-6">You don’t have any queues yet. Ask your admin to assign one.</p>
         {:else}
           <div class="grid gap-4 sm:grid-cols-2">
             {#each view.queues as queue (queue.id)}
@@ -89,16 +68,6 @@
         {/if}
       </div>
       {#if status}<p role="status" class="mt-3 text-sm text-muted">{status}</p>{/if}
-    </section>
-
-    <section id="create-queue" aria-labelledby="create-heading" class="mt-8 rounded-control border border-line bg-white p-5">
-      <h2 id="create-heading" class="text-xl font-medium">New queue</h2>
-      <p class="mt-1 text-sm text-muted">New queues start closed. Open them when you’re ready.</p>
-      <form novalidate onsubmit={create} class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_7rem_auto] sm:items-start">
-        <div><TextField id="queue-name" label="Queue name" bind:value={name} error={formErrors.name} /></div>
-        <div><TextField id="queue-capacity" label="Capacity" inputmode="numeric" bind:value={capacity} error={formErrors.capacity} /></div>
-        <Button type="submit" class="sm:mt-7" loading={creating} loadingLabel="Creating…">Create queue</Button>
-      </form>
     </section>
 
     <details class="mt-8 rounded-control border border-dashed border-line bg-white p-4 text-sm">
