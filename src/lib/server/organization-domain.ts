@@ -284,7 +284,7 @@ export async function changeMemberRole(deps: OrganizationDeps, actor: Actor, use
   const member = await requireMember(deps, organizationId, userId);
   if (member.role === role) return member;
   const organization = await requireOrganization(deps, organizationId);
-  if (userId === organization.ownerId) throw new QueueError(409, 'OWNER_ROLE_LOCKED', 'The organization owner must stay an admin.');
+  if (userId === organization.ownerId) throw new QueueError(409, 'OWNER_ROLE_LOCKED', 'The owner must stay an admin. Transfer ownership first.');
   await assertNotLastAdmin(deps, member);
   const next = { ...member, role, updatedAt: now() };
   await deps.organizations.updateMember(next);
@@ -297,12 +297,51 @@ export async function removeMember(deps: OrganizationDeps, actor: Actor, userId:
   const organizationId = assertAdmin(actor);
   const member = await requireMember(deps, organizationId, userId);
   const organization = await requireOrganization(deps, organizationId);
-  if (userId === organization.ownerId) throw new QueueError(409, 'OWNER_CANNOT_BE_REMOVED', 'The organization owner cannot be removed.');
+  if (userId === organization.ownerId) throw new QueueError(409, 'OWNER_CANNOT_BE_REMOVED', 'The owner can’t be removed. Transfer ownership first.');
   await assertNotLastAdmin(deps, member);
   const timestamp = now();
   await deps.organizations.updateMember({ ...member, status: 'revoked', revokedAt: timestamp, updatedAt: timestamp });
   await deps.queues.removeHostFromQueues(organizationId, userId);
   await deps.users.setRole(userId, 'customer');
+}
+
+/**
+ * The owner hands the organization to another admin. The previous owner stays an admin and can
+ * then change their own role or leave like anyone else.
+ */
+export async function transferOwnership(deps: OrganizationDeps, actor: Actor, rawInput: unknown) {
+  const organizationId = assertAdmin(actor);
+  const { userId } = parseInput(z.object({ userId: z.string().min(1) }), rawInput);
+  const organization = await requireOrganization(deps, organizationId);
+  if (organization.ownerId !== actor.id) {
+    throw new QueueError(403, 'OWNER_ONLY', 'Only the current owner can transfer ownership.');
+  }
+  if (userId === actor.id) throw new QueueError(409, 'ALREADY_OWNER', 'You already own this organization.');
+  const next = await requireMember(deps, organizationId, userId);
+  if (next.role !== 'admin') {
+    throw new QueueError(409, 'OWNER_MUST_BE_ADMIN', 'Make them an admin first, then transfer ownership.');
+  }
+  const updated = { ...organization, ownerId: userId, updatedAt: now() };
+  await deps.organizations.updateOrganization(updated);
+  return updated;
+}
+
+/**
+ * A member (host or admin) leaves the organization on their own. The owner must transfer
+ * ownership first; the last admin can't leave.
+ */
+export async function leaveOrganization(deps: OrganizationDeps, actor: Actor): Promise<void> {
+  if (!actor.organizationId) throw new QueueError(404, 'NO_ORGANIZATION', 'You do not belong to an organization.');
+  const member = await requireMember(deps, actor.organizationId, actor.id);
+  const organization = await requireOrganization(deps, actor.organizationId);
+  if (organization.ownerId === actor.id) {
+    throw new QueueError(409, 'OWNER_MUST_TRANSFER', 'Transfer ownership to another admin before you leave.');
+  }
+  await assertNotLastAdmin(deps, member);
+  const timestamp = now();
+  await deps.organizations.updateMember({ ...member, status: 'revoked', revokedAt: timestamp, updatedAt: timestamp });
+  await deps.queues.removeHostFromQueues(actor.organizationId, actor.id);
+  await deps.users.setRole(actor.id, 'customer');
 }
 
 // ---------------------------------------------------------------------------
