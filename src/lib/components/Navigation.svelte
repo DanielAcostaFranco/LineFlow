@@ -57,7 +57,7 @@
   onpointerdown={(event) => { if (accountOpen && !accountRoot?.contains(event.target as Node)) accountOpen = false; }}
 />
 
-<header class="border-b border-line bg-canvas">
+<header class="border-b border-line bg-canvas print:hidden">
   <nav aria-label="Main" class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
     <a class="inline-flex min-h-11 shrink-0 items-center rounded-control" href={resolve('/')} aria-label="LineFlow home">
       <Logo size={34} />

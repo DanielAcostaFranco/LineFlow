@@ -66,6 +66,7 @@ export function createMemoryDeps() {
   const orgRepo: OrganizationRepository = {
     async createOrganization(organization) { organizations.set(organization.id, copy(organization)); },
     async getOrganization(id) { return copy(organizations.get(id) ?? null); },
+    async findOrganizationByCode(publicCode) { return copy([...organizations.values()].find((o) => o.publicCode === publicCode) ?? null); },
     async updateOrganization(organization) { organizations.set(organization.id, copy(organization)); },
     async createMember(member) {
       if ([...members.values()].some((m) => m.userId === member.userId && m.status === 'active')) {

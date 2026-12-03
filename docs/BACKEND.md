@@ -149,3 +149,16 @@ Entry statuses: `waiting` → `called` (→ service started) → `completed`, or
 - `/host/queues/:id`: call next, start serving (timer), complete, no-show / skip (called or waiting), start / pause,
   close (admins), capacity / slots / estimate, and the measured average. Refreshes every 5 s.
 - Not stored yet: a business closing time / daily cutoff (the /demo host screen shows that idea with sample data).
+
+## How customers get to a queue
+
+- **QR / link:** every queue has `/join/:queueId`. The host screen shows the QR, the link (Copy / Share) and a
+  printable sign (`/host/queues/:id/print`) with the QR and the business code.
+- **Business code:** `/join?code=YVY57W` (or typing it at `/join`) lists the business's open **public** queues.
+  `GET /api/organizations/by-code/:code` (no login). Codes skip look-alike characters (0/O, 1/I, 5/S, 2/Z, 8/B).
+- **Private queues** are never listed; their link is the access.
+- `/join/:queueId` shows waiting count and estimated wait, then joins as a guest (name + captcha) or signed-in
+  customer per `customerAccess`. After joining it becomes a live ticket (position, people ahead, estimated wait,
+  "It's your turn", Leave) that refreshes every 5 s, and shows how it ended (served, no-show, skipped, left, closed).
+- The public queue view (`GET /api/queues/:id`) now includes `organization { name, logo }`, `minutesPerCustomer`
+  and `serverTime`.

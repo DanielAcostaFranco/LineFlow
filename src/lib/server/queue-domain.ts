@@ -376,16 +376,18 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
       serverTime: now()
     };
   }
+  // Private queues aren't listed anywhere, but their link works: having the link is the access.
   const mine = entries.find((entry) => entry.customerId === actor.id && isActiveEntry(entry));
-  if (queue.visibility === 'private' && !mine && actor.organizationId !== queue.organizationId) {
-    throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
-  }
-  const customerAccess = customerAccessOf(await deps.organizations.getOrganization(queue.organizationId));
+  const organization = await deps.organizations.getOrganization(queue.organizationId);
   return {
-    queue: { ...publicQueue(queue), customerAccess },
+    queue: { ...publicQueue(queue), customerAccess: customerAccessOf(organization) },
+    organization: { name: organization?.name ?? '', logo: organization?.logo ?? null },
     waitingCount: waiting.length,
     calledCount: called.length,
-    myEntry: mine ? publicEntry(mine, entries) : null
+    /** Minutes per customer: measured from recent services, or the queue's estimate. */
+    minutesPerCustomer: serviceTiming(entries, queue.averageServiceMinutes).averageMinutes,
+    myEntry: mine ? publicEntry(mine, entries) : null,
+    serverTime: now()
   };
 }
 

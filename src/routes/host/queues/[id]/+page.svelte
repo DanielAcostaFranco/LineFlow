@@ -80,6 +80,19 @@
       `${entry.ticketCode} ${reason === 'no_show' ? 'marked as a no-show' : 'skipped'}.`);
   }
 
+  // ---- Share ----
+  let copied = $state(false);
+  let canShare = $state(false);
+  onMount(() => { canShare = typeof navigator.share === 'function'; });
+  async function copyLink() {
+    try { await navigator.clipboard.writeText(data.share.url); copied = true; setTimeout(() => (copied = false), 2000); }
+    catch { (document.getElementById('share-link') as HTMLInputElement | null)?.select(); }
+  }
+  async function shareLink() {
+    try { await navigator.share({ title: queue.name, text: `Join the line for ${queue.name}`, url: data.share.url }); }
+    catch { /* closed the share sheet */ }
+  }
+
   // ---- Close (admins only, permanent) ----
   let closeDialog = $state<ConfirmDialog>();
 
@@ -212,6 +225,20 @@
           {queue.status === 'open' ? 'Accepting new customers.' : 'Paused: no new customers can join. People in line keep their place and you can keep calling them.'}
         </p>
       {/if}
+    </section>
+
+    <section aria-labelledby="share-heading" class="rounded-control border border-line bg-white p-5">
+      <h2 id="share-heading" class="font-medium">Share with customers</h2>
+      <div class="mx-auto mt-3 w-40 [&_svg]:h-auto [&_svg]:w-full" role="img" aria-label="QR code to join {queue.name}">{@html data.share.qr}</div>
+      <label for="share-link" class="mt-3 block text-sm text-muted">Link to join</label>
+      <input id="share-link" readonly value={data.share.url} onfocus={(e) => e.currentTarget.select()}
+        class="mt-1 block min-h-11 w-full rounded-control border border-muted bg-white px-3 text-sm" />
+      <div class="mt-3 flex flex-wrap gap-2">
+        <Button variant="secondary" onclick={copyLink}>{copied ? 'Copied' : 'Copy link'}</Button>
+        {#if canShare}<Button variant="secondary" onclick={shareLink}>Share</Button>{/if}
+        <a href={resolve('/host/queues/[id]/print', { id: queue.id })} class="inline-flex min-h-11 items-center rounded-control border border-line bg-white px-4 font-medium">Print QR</a>
+      </div>
+      {#if queue.status !== 'open'}<p class="mt-3 text-sm text-muted">Start the queue so people can join from this link.</p>{/if}
     </section>
 
     <section aria-labelledby="average-heading" class="rounded-control border border-line bg-white p-5">

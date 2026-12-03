@@ -155,6 +155,7 @@ export function createMongoOrganizationRepository(db: Db): OrganizationRepositor
       }
     },
     async getOrganization(id) { return fromDoc<OrganizationRecord>(await organizations.findOne({ _id: id })); },
+    async findOrganizationByCode(publicCode) { return fromDoc<OrganizationRecord>(await organizations.findOne({ publicCode })); },
     async updateOrganization(organization) { await organizations.replaceOne({ _id: organization.id }, toDoc(organization)); },
     async createMember(member) {
       try {
