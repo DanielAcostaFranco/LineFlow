@@ -49,3 +49,12 @@ export async function adminRequest<T = unknown>(method: 'POST' | 'PATCH' | 'PUT'
 
 export const roleLabel = (role: MemberRole) => (role === 'admin' ? 'Admin' : 'Host');
 export const formatDate = (iso: string) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+
+/** Error for the domain list when access is limited to organization emails, or '' when it's fine. */
+export function domainsError(access: CustomerAccess, text: string): string {
+  if (access !== 'organization_email') return '';
+  const list = parseDomains(text);
+  if (list.length === 0) return 'Add your organization’s email domain, like example.edu.';
+  const bad = list.find((d) => !validDomain(d));
+  return bad ? `“${bad}” isn’t a domain. Use something like example.edu.` : list.length > 10 ? 'Use 10 domains or fewer.' : '';
+}

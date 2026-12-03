@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
-  import { page } from '$app/state';
+  import { tick } from 'svelte';
   import { invalidateAll } from '$app/navigation';
   import { resolve } from '$app/paths';
   import Button from '#lib/components/Button.svelte';
   import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+  import QueueEditForm from './QueueEditForm.svelte';
   import FormAlert from '#lib/components/FormAlert.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import TextField from '#lib/components/TextField.svelte';
   import {
-    AdminApiError, adminRequest, customerAccessOptions, parseDomains, validDomain, type AdminMember, type AdminQueue, type CustomerAccess
+    AdminApiError, adminRequest, customerAccessOptions, domainsError, parseDomains, type AdminMember, type AdminQueue, type CustomerAccess
   } from '#lib/client/admin-api.ts';
 
   let { queues, members, canWrite }: { queues: AdminQueue[]; members: AdminMember[]; canWrite: boolean } = $props();
@@ -18,14 +18,6 @@
   const accessLabels: Record<CustomerAccess, string> = { guest: 'No account needed', account: 'Account required', verified_account: 'Verified account required', organization_email: 'Organization email only' };
   const accessLabel = (queue: AdminQueue) => queue.customerAccess === 'organization_email'
     ? `Only ${queue.allowedEmailDomains.map((d) => '@' + d).join(', ')} emails` : accessLabels[queue.customerAccess];
-  /** Returns an error message, or '' when the domain list fits the chosen access. */
-  function domainsError(access: CustomerAccess, text: string) {
-    if (access !== 'organization_email') return '';
-    const list = parseDomains(text);
-    if (list.length === 0) return 'Add your organization’s email domain, like example.edu.';
-    const bad = list.find((d) => !validDomain(d));
-    return bad ? `“${bad}” isn’t a domain. Use something like example.edu.` : list.length > 10 ? 'Use 10 domains or fewer.' : '';
-  }
   const selectClass = 'mt-2 block min-h-11 w-full rounded-control border border-muted bg-white px-3';
   const nameOf = (id: string) => { const m = members.find((x) => x.userId === id); return m ? m.name || m.email : 'Former member'; };
 
@@ -51,62 +43,9 @@
     } finally { savingHosts = false; }
   }
 
-  // ---- Edit a queue's settings ----
+  // ---- Edit a queue's settings (inline) ----
   let settingsId = $state<string | null>(null);
-  let edit = $state({ name: '', capacity: '', slots: '', minutes: '', visibility: 'public' as 'public' | 'private', access: 'guest' as CustomerAccess, domains: '' });
-  let editErrors = $state<{ name?: string; capacity?: string; slots?: string; minutes?: string; domains?: string }>({});
-  let savingSettings = $state(false);
-
-  function startSettings(queue: AdminQueue) {
-    editingId = null; settingsId = queue.id; editErrors = {}; status = ''; error = '';
-    edit = {
-      name: queue.name, capacity: String(queue.capacity), slots: String(queue.serviceSlots ?? 1),
-      minutes: String(queue.averageServiceMinutes), visibility: queue.visibility, access: queue.customerAccess,
-      domains: queue.allowedEmailDomains.join(', ')
-    };
-  }
-
-  async function saveSettings(event: SubmitEvent, queue: AdminQueue) {
-    event.preventDefault();
-    if (savingSettings) return;
-    const trimmed = edit.name.trim();
-    const c = Number(edit.capacity), sl = Number(edit.slots), m = Number(edit.minutes);
-    const next: typeof editErrors = {};
-    if (!trimmed) next.name = 'Enter a queue name.';
-    else if (trimmed.length > 80) next.name = 'Keep the name to 80 characters or fewer.';
-    else if (queues.some((q) => q.id !== queue.id && q.name.toLowerCase() === trimmed.toLowerCase())) next.name = 'You already have a queue with this name.';
-    if (!/^\d+$/.test(edit.capacity.trim()) || c < 1 || c > 1000) next.capacity = 'Use a whole number from 1 to 1000.';
-    if (!/^\d+$/.test(edit.slots.trim()) || sl < 1 || sl > 100) next.slots = 'Use a whole number from 1 to 100.';
-    if (edit.minutes.trim() === '' || !Number.isFinite(m) || m < 0 || m > 600) next.minutes = 'Enter minutes from 0 to 600.';
-    next.domains = domainsError(edit.access, edit.domains) || undefined;
-    editErrors = next;
-    const firstBad = (['name', 'capacity', 'slots', 'minutes', 'domains'] as const).find((key) => next[key]);
-    if (firstBad) { document.getElementById(`edit-${firstBad}`)?.focus(); return; }
-    savingSettings = true; status = ''; error = '';
-    try {
-      await adminRequest('PATCH', `/api/queues/${queue.id}`, {
-        name: trimmed, capacity: c, serviceSlots: sl, averageServiceMinutes: m, visibility: edit.visibility, customerAccess: edit.access,
-        ...(edit.access === 'organization_email' ? { allowedEmailDomains: parseDomains(edit.domains) } : {})
-      });
-      await invalidateAll();
-      status = `${trimmed} saved.`;
-      settingsId = null;
-    } catch (e) {
-      error = e instanceof AdminApiError ? e.message : 'Couldn’t save the queue. Try again.';
-    } finally { savingSettings = false; }
-  }
-
-  // Arriving from a queue card's edit icon (/admin?edit=<id>#queues) opens that queue's form.
-  onMount(async () => {
-    const id = page.url.searchParams.get('edit');
-    const queue = id && queues.find((q) => q.id === id);
-    if (!queue) return;
-    startSettings(queue);
-    await tick();
-    const field = document.getElementById('edit-name');
-    field?.scrollIntoView({ block: 'center' });
-    field?.focus({ preventScroll: true });
-  });
+  function startSettings(queue: AdminQueue) { editingId = null; settingsId = queue.id; status = ''; error = ''; }
 
   // ---- Delete ----
   let deleteDialog = $state<ConfirmDialog>();
@@ -217,34 +156,10 @@
                 </div>
               </div>
               {#if settingsId === queue.id}
-                <form novalidate onsubmit={(e) => saveSettings(e, queue)} class="mt-3 space-y-3 rounded-control border border-line p-3" aria-label={`Settings for ${queue.name}`}>
-                  <div><TextField id="edit-name" label="Queue name" bind:value={edit.name} error={editErrors.name} /></div>
-                  <div class="grid gap-3 sm:grid-cols-3">
-                    <div><TextField id="edit-capacity" label="Capacity" inputmode="numeric" bind:value={edit.capacity} error={editErrors.capacity} /></div>
-                    <div><TextField id="edit-slots" label="Staff serving" inputmode="numeric" bind:value={edit.slots} error={editErrors.slots} /></div>
-                    <div><TextField id="edit-minutes" label="Minutes each" inputmode="decimal" bind:value={edit.minutes} error={editErrors.minutes} /></div>
-                  </div>
-                  <div class="grid gap-3">
-                    <label class="block text-sm font-medium">Visibility
-                      <select bind:value={edit.visibility} class={selectClass}>
-                        <option value="public">Public: anyone with the organization code</option><option value="private">Private: only people with the link</option>
-                      </select>
-                    </label>
-                    <label class="block text-sm font-medium">Who can join
-                      <select bind:value={edit.access} class={selectClass}>
-                        {#each customerAccessOptions as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
-                      </select>
-                    </label>
-                  </div>
-                  {#if edit.access === 'organization_email'}
-                    <div><TextField id="edit-domains" label="Allowed email domains" hint="Separate with commas, like byu.edu, byui.edu" bind:value={edit.domains} error={editErrors.domains} /></div>
-                  {/if}
-                  {#if edit.access === 'guest'}<p class="text-xs text-muted">People without an account pass a quick captcha.</p>{/if}
-                  <div class="flex flex-wrap gap-2">
-                    <Button type="submit" loading={savingSettings} loadingLabel="Saving…">Save changes</Button>
-                    <Button variant="secondary" onclick={() => (settingsId = null)}>Cancel</Button>
-                  </div>
-                </form>
+                <div class="mt-3 rounded-control border border-line p-3">
+                  <QueueEditForm {queue} takenNames={queues.filter((q) => q.id !== queue.id).map((q) => q.name)}
+                    onsaved={(name) => { status = `${name} saved.`; settingsId = null; }} oncancel={() => (settingsId = null)} />
+                </div>
               {:else if editingId === queue.id}
                 <fieldset class="mt-3 rounded-control border border-line p-3">
                   <legend class="px-1 text-sm font-medium">Hosts for {queue.name}</legend>

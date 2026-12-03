@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { invalidateAll } from '$app/navigation';
   import { resolve } from '$app/paths';
   import HostQueueCard from '#lib/components/HostQueueCard.svelte';
   import HostShell from '#lib/components/HostShell.svelte';
   import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
   import FormAlert from '#lib/components/FormAlert.svelte';
-  import { AdminApiError, adminRequest } from '#lib/client/admin-api.ts';
+  import QueueEditForm from '#lib/components/admin/QueueEditForm.svelte';
+  import { AdminApiError, adminRequest, type AdminQueue } from '#lib/client/admin-api.ts';
 
   let { data } = $props();
 
@@ -34,6 +35,34 @@
     } catch (e) {
       problem = e instanceof AdminApiError ? e.message : 'Couldn’t delete the queue. Try again.';
     } finally { deleting = null; }
+  }
+
+  // ---- Admins: edit in a floating dialog ----
+  let editDialog = $state<HTMLDialogElement>();
+  let editing = $state<AdminQueue | null>(null);
+  let editForm = $state<QueueEditForm>();
+  async function openEdit(queue: (typeof data.queues)[number]) {
+    notice = ''; problem = '';
+    editing = queue as unknown as AdminQueue;
+    editDialog?.showModal();
+    await tick();
+    editForm?.focusFirst();
+  }
+  function closeEdit() { editDialog?.close(); }
+
+  // ---- Admins: start / pause from the card ----
+  let togglingId = $state<string | null>(null);
+  async function toggle(queue: (typeof data.queues)[number]) {
+    if (togglingId) return;
+    togglingId = queue.id; notice = ''; problem = '';
+    const opening = queue.status !== 'open';
+    try {
+      await adminRequest('POST', `/api/queues/${queue.id}/${opening ? 'open' : 'pause'}`);
+      await invalidateAll();
+      notice = opening ? `${queue.name} started. Customers can join.` : `${queue.name} paused. No new customers can join.`;
+    } catch (e) {
+      problem = e instanceof AdminApiError ? e.message : 'Couldn’t update the queue. Try again.';
+    } finally { togglingId = null; }
   }
 
   // Keep counts fresh while the page is open (customers join from their phones).
@@ -70,8 +99,9 @@
         <div class="grid gap-4 sm:grid-cols-2">
           {#each data.queues as queue (queue.id)}
             <HostQueueCard {queue} showCode={false} href={resolve('/host/queues/[id]', { id: queue.id })}
-              editHref={isAdmin ? `${resolve('/admin')}?edit=${queue.id}#queues` : undefined}
-              ondelete={isAdmin ? () => askDelete(queue) : undefined} />
+              onedit={isAdmin ? () => openEdit(queue) : undefined}
+              ondelete={isAdmin ? () => askDelete(queue) : undefined}
+              ontoggle={isAdmin ? () => toggle(queue) : undefined} toggling={togglingId === queue.id} />
           {/each}
         </div>
       {/if}
@@ -85,3 +115,19 @@
     ? `${deleting.waitingCount + deleting.servingCount} people in line will lose their place. The queue and its history are removed for good.`
     : 'The queue and its history are removed for good. Its link and QR code stop working.'}
   confirmLabel="Delete queue" onconfirm={confirmDelete} />
+
+<!-- Edit without leaving the page. Closing (Esc, Cancel, Save) unmounts the form so it reopens fresh. -->
+<dialog bind:this={editDialog} aria-labelledby="edit-dialog-title" onclose={() => (editing = null)}
+  class="m-auto w-[min(32rem,92vw)] rounded-control bg-white p-6 text-ink backdrop:bg-black/40">
+  {#if editing}
+    <div class="mb-4 flex items-start justify-between gap-3">
+      <h2 id="edit-dialog-title" class="text-xl font-semibold">Edit {editing.name}</h2>
+      <button type="button" onclick={closeEdit} aria-label="Close" class="-mr-2 -mt-2 inline-flex size-11 items-center justify-center rounded-control text-muted hover:bg-sage hover:text-ink">
+        <svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+    <QueueEditForm bind:this={editForm} queue={editing} idPrefix="dialog"
+      takenNames={data.queues.filter((q) => q.id !== editing?.id).map((q) => q.name)}
+      onsaved={(name) => { closeEdit(); notice = `${name} saved.`; }} oncancel={closeEdit} />
+  {/if}
+</dialog>
