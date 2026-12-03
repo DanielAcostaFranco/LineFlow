@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { page } from '$app/state';
   import { invalidateAll } from '$app/navigation';
   import { resolve } from '$app/paths';
   import Button from '#lib/components/Button.svelte';
@@ -94,6 +95,18 @@
       error = e instanceof AdminApiError ? e.message : 'Couldn’t save the queue. Try again.';
     } finally { savingSettings = false; }
   }
+
+  // Arriving from a queue card's edit icon (/admin?edit=<id>#queues) opens that queue's form.
+  onMount(async () => {
+    const id = page.url.searchParams.get('edit');
+    const queue = id && queues.find((q) => q.id === id);
+    if (!queue) return;
+    startSettings(queue);
+    await tick();
+    const field = document.getElementById('edit-name');
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus({ preventScroll: true });
+  });
 
   // ---- Delete ----
   let deleteDialog = $state<ConfirmDialog>();
@@ -211,7 +224,7 @@
                     <div><TextField id="edit-slots" label="Staff serving" inputmode="numeric" bind:value={edit.slots} error={editErrors.slots} /></div>
                     <div><TextField id="edit-minutes" label="Minutes each" inputmode="decimal" bind:value={edit.minutes} error={editErrors.minutes} /></div>
                   </div>
-                  <div class="grid gap-3 sm:grid-cols-2">
+                  <div class="grid gap-3">
                     <label class="block text-sm font-medium">Visibility
                       <select bind:value={edit.visibility} class={selectClass}>
                         <option value="public">Public: anyone with the organization code</option><option value="private">Private: only people with the link</option>
