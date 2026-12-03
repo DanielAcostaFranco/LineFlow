@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { invalidateAll } from '$app/navigation';
   import Button from '#lib/components/Button.svelte';
   import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -73,6 +74,13 @@
   let offerInvite = $state(false);
   let inviteLink = $state('');
   let copied = $state(false);
+  let showAdd = $state(false);
+
+  async function openAdd() {
+    showAdd = true; emailError = ''; offerInvite = false; inviteLink = '';
+    await tick();
+    document.getElementById('team-email')?.focus();
+  }
 
   function validEmail() {
     emailError = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? '' : 'Enter an email address like name@example.com.';
@@ -90,6 +98,7 @@
       await invalidateAll();
       status = `${member.name || member.email} joined as ${role === 'admin' ? 'an admin' : 'a host'}.`;
       email = '';
+      showAdd = false;
     } catch (e) {
       if (e instanceof AdminApiError && e.code === 'USER_NOT_FOUND') offerInvite = true;
       else error = e instanceof AdminApiError ? e.message : 'Something went wrong. Try again.';
@@ -173,6 +182,12 @@
   </div>
 
   <div class="mt-6 grid gap-6 lg:grid-cols-2 lg:items-start">
+    {#if !showAdd}
+      <button type="button" onclick={openAdd} disabled={!canWrite}
+        class="flex min-h-14 w-full items-center justify-center gap-2 rounded-control border border-dashed border-muted bg-white px-4 font-medium transition-colors hover:bg-sage disabled:opacity-50">
+        <span aria-hidden="true" class="text-xl leading-none">+</span> Add someone
+      </button>
+    {:else}
     <form novalidate onsubmit={add} class="rounded-control border border-line bg-white p-5" aria-labelledby="add-heading">
       <h3 id="add-heading" class="font-medium">Add someone</h3>
       <p class="mt-1 text-sm text-muted">Add a person who already has a LineFlow account, or invite them by email.</p>
@@ -184,7 +199,10 @@
           </select>
         </label>
       </div>
-      <Button type="submit" class="mt-4" loading={busy && !offerInvite} loadingLabel="Adding…" disabled={!canWrite}>Add to team</Button>
+      <div class="mt-4 flex flex-wrap gap-2">
+        <Button type="submit" loading={busy && !offerInvite} loadingLabel="Adding…" disabled={!canWrite}>Add to team</Button>
+        <Button variant="secondary" onclick={() => { showAdd = false; offerInvite = false; inviteLink = ''; email = ''; emailError = ''; }}>{inviteLink ? 'Done' : 'Cancel'}</Button>
+      </div>
       {#if offerInvite}
         <div role="alert" class="mt-4 rounded-control border border-line bg-sage p-3 text-sm">
           No LineFlow account uses {email.trim()} yet.
@@ -201,6 +219,7 @@
         </div>
       {/if}
     </form>
+    {/if}
 
     <section aria-labelledby="invites-heading" class="rounded-control border border-line bg-white p-5">
       <h3 id="invites-heading" class="font-medium">Pending invitations</h3>
