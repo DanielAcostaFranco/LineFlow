@@ -27,6 +27,13 @@
   let leaveDialog = $state<ConfirmDialog>();
 
   let queue = $derived(view.queue);
+  // For lines limited to an organization's email domain (e.g. @byu.edu).
+  let domains = $derived(queue.allowedEmailDomains ?? []);
+  let domainList = $derived(domains.length ? domains.map((d) => `an @${d}`).join(' or ') : 'an organization');
+  let emailAllowed = $derived.by(() => {
+    const domain = user?.email?.toLowerCase().split('@')[1] ?? '';
+    return domains.some((d) => domain === d || domain.endsWith(`.${d}`));
+  });
   let user = $derived(page.data.user as { name?: string; email: string; emailVerified?: boolean } | null);
   let here = $derived(page.url.pathname);
   let wait = $derived(ticket ? estimatedWaitMinutes(ticket.position, view.minutesPerCustomer, queue.serviceSlots) : 0);
@@ -168,7 +175,9 @@
     {:else if queue.status === 'paused'}
       <p class="mt-6 rounded-control border border-line bg-white p-5">This line isn’t taking new people right now. Check back soon.</p>
     {:else if user}
-      {#if queue.customerAccess === 'verified_account' && !user.emailVerified}
+      {#if queue.customerAccess === 'organization_email' && !emailAllowed}
+        <p class="mt-6 rounded-control border border-amber-300 bg-amber-50 p-4 text-sm">This line is only for people with {domainList} email. You’re signed in as {user.email}.</p>
+      {:else if (queue.customerAccess === 'verified_account' || queue.customerAccess === 'organization_email') && !user.emailVerified}
         <p class="mt-6 rounded-control border border-amber-300 bg-amber-50 p-4 text-sm">This line requires a verified email. Check your inbox for the verification link.</p>
       {:else}
         <div class="mt-6"><FormAlert {message} /></div>
@@ -186,7 +195,10 @@
       </form>
       <p class="mt-4 text-center text-sm text-muted">Have an account? <a class="text-ink underline underline-offset-4" href={authLink('/login', here)}>Log in</a></p>
     {:else}
-      <p class="mt-6 text-muted">{queue.customerAccess === 'verified_account' ? 'This line needs an account with a verified email.' : 'This line needs an account.'}</p>
+      <p class="mt-6 text-muted">
+        {queue.customerAccess === 'organization_email' ? `This line is only for people with ${domainList} email.`
+          : queue.customerAccess === 'verified_account' ? 'This line needs an account with a verified email.' : 'This line needs an account.'}
+      </p>
       <div class="mt-4 grid gap-3">
         <a href={authLink('/login', here)} class="inline-flex min-h-11 items-center justify-center rounded-control bg-action px-4 font-medium text-white">Log in to join</a>
         <a href={authLink('/signup', here)} class="inline-flex min-h-11 items-center justify-center rounded-control border border-line bg-white px-4 font-medium">Create an account</a>
