@@ -1,3 +1,5 @@
+import type { QueueDailySummary } from './queue-daily-summaries';
+import { businessDate } from '../service-timing';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { customerAccessOf, type OrganizationRecord, type OrganizationRepository } from './organization-domain';
@@ -59,6 +61,7 @@ export interface QueueRecord {
   timezone: string;
   ticketDay: string;
   nextTicketNumber: number;
+  admissionClosedOn?: string;
   privateLinkVersion: number;
   /** Who may join: guests (name + captcha) or account holders. Missing on older queues: the organization's setting applies. */
   customerAccess?: QueueAccess;
@@ -80,6 +83,7 @@ export interface QueueEntry {
   /** When the host started serving a called customer (they arrived at the counter). */
   serviceStartedAt?: string;
   completedAt?: string;
+  serviceStartedAt?: string;
   skippedAt?: string;
   noShowAt?: string;
   leftAt?: string;
@@ -95,6 +99,8 @@ export interface EntryCounts {
 }
 
 export interface QueueRepository {
+  getDailySummaries?(queueId: string): Promise<QueueDailySummary[]>;
+  getServiceEstimate?(queueId: string): Promise<number>;
   createQueue(queue: QueueRecord): Promise<void>;
   getQueue(queueId: string): Promise<QueueRecord | null>;
   updateQueue(queue: QueueRecord): Promise<void>;
@@ -354,6 +360,7 @@ export async function transitionQueue(deps: Deps, actor: Actor, queueId: string,
   if (status === 'closed') assertQueueAdmin(actor, queue);
   else assertCanHost(actor, queue);
   if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'A closed queue cannot be changed.');
+  if (status === 'open' && queue.admissionClosedOn === businessDate(Date.now(), queue.timezone)) throw new QueueError(409, 'ADMISSION_CLOSED', 'Admission is closed for today.');
   if (status === queue.status) return queue;
   const timestamp = now();
   const next = { ...queue, status, updatedAt: timestamp };
@@ -404,11 +411,12 @@ export async function listQueues(deps: Deps, actor: Actor) {
   else queues = (await deps.queues.listPublicQueues()).filter((queue) => queue.status !== 'closed');
   const counts = await deps.queues.countActiveEntries(queues.map((queue) => queue.id));
   const staff = actor.role !== 'customer';
-  return queues.map((queue) => ({
+  return Promise.all(queues.map(async (queue) => ({
     ...(staff ? queue : publicQueue(queue)),
+    averageServiceMinutes: await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes,
     waitingCount: counts[queue.id]?.waiting ?? 0,
     calledCount: counts[queue.id]?.called ?? 0
-  }));
+  })));
 }
 
 /** Staff get the full line; everyone else gets a summary plus their own ticket. */
@@ -418,6 +426,7 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
   const waiting = entries.filter((entry) => entry.status === 'waiting').sort((a, b) => a.joinedAt.localeCompare(b.joinedAt));
   const called = entries.filter((entry) => entry.status === 'called').sort((a, b) => (a.calledAt ?? '').localeCompare(b.calledAt ?? ''));
   if (canHostQueue(actor, queue)) {
+    queue.averageServiceMinutes = await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
     return {
       queue,
       called,
@@ -429,6 +438,11 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
   }
   // Private queues aren't listed anywhere, but their link works: having the link is the access.
   const mine = entries.find((entry) => entry.customerId === actor.id && isActiveEntry(entry));
+  if (queue.visibility === 'private' && !mine && actor.organizationId !== queue.organizationId) {
+    throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
+  }
+  queue.averageServiceMinutes = await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
+  const customerAccess = customerAccessOf(await deps.organizations.getOrganization(queue.organizationId));
   const organization = await deps.organizations.getOrganization(queue.organizationId);
   return {
     queue: { ...publicQueue(queue), customerAccess: queueAccess(queue, organization), allowedEmailDomains: queue.allowedEmailDomains ?? [] },
@@ -464,6 +478,7 @@ export async function joinQueue(
   } else if ((access === 'verified_account' || access === 'organization_email') && !actor.verifiedEmail) {
     throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to join this queue. Check your inbox for the link.');
   }
+  if (queue.admissionClosedOn === businessDate(Date.now(), queue.timezone)) throw new QueueError(409, 'ADMISSION_CLOSED', 'Admission is closed for today.');
   if (access === 'organization_email' && !emailMatchesDomains(actor.email, queue.allowedEmailDomains ?? [])) {
     const list = (queue.allowedEmailDomains ?? []).map((domain) => `@${domain}`).join(' or ');
     throw new QueueError(403, 'EMAIL_DOMAIN_NOT_ALLOWED', `This line is only for people with an ${list} email.`);
@@ -528,6 +543,15 @@ export async function advanceNext(deps: Deps, actor: Actor, queueId: string): Pr
   return updated;
 }
 
+/** Starts timing only once the customer is actually being attended. */
+export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
+  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only called customers can start service.');
+  if (entry.serviceStartedAt) return entry;
+  const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
+  await deps.queues.updateEntry(updated);
+  return requireEntry(await deps.queues.getEntry(entryId));
 // ---------------------------------------------------------------------------
 // Service timing (server-authoritative)
 // ---------------------------------------------------------------------------
@@ -589,5 +613,22 @@ export async function removeEntry(deps: Deps, actor: Actor, entryId: string, raw
     ? { ...entry, status: 'no_show', noShowAt: timestamp, handledBy: actor.id }
     : { ...entry, status: 'skipped', skippedAt: timestamp, handledBy: actor.id };
   await deps.queues.updateEntry(updated);
+  return updated;
+}
+
+/** Staff-only collection contract; never expose customer identities in summaries. */
+export async function getDailySummaries(deps: Deps, actor: Actor, queueId: string) {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  assertCanHost(actor, queue);
+  return await deps.queues.getDailySummaries?.(queueId) ?? [];
+}
+
+/** Ends today's admission while keeping all existing tickets available for service. */
+export async function closeAdmission(deps: Deps, actor: Actor, queueId: string): Promise<QueueRecord> {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  assertCanHost(actor, queue);
+  if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'This queue is permanently closed.');
+  const updated = { ...queue, status: 'paused' as const, admissionClosedOn: businessDate(Date.now(), queue.timezone), updatedAt: now() };
+  await deps.queues.updateQueue(updated);
   return updated;
 }
