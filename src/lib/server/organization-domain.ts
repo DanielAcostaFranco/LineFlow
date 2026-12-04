@@ -86,6 +86,7 @@ export interface UserDirectory {
 export interface OrganizationRepository {
   createOrganization(organization: OrganizationRecord): Promise<void>;
   getOrganization(id: string): Promise<OrganizationRecord | null>;
+  findOrganizationByCode(publicCode: string): Promise<OrganizationRecord | null>;
   updateOrganization(organization: OrganizationRecord): Promise<void>;
   /** Must reject a second active membership for the same user. */
   createMember(member: MemberRecord): Promise<void>;
@@ -152,8 +153,8 @@ const MemberInputSchema = z.object({
 // ---------------------------------------------------------------------------
 
 function publicCode(): string {
-  // No 0/O/1/I to keep codes easy to read aloud.
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  // No look-alikes (0/O, 1/I, 5/S, 2/Z, 8/B) so codes are easy to read and type.
+  const alphabet = 'ACDEFGHJKLMNPQRTUVWXY34679';
   return Array.from(randomBytes(6), (byte) => alphabet[byte % alphabet.length]).join('');
 }
 
@@ -464,5 +465,39 @@ export async function prepareAccountDeletion(deps: OrganizationDeps, userId: str
   for (const entry of await deps.queues.listActiveEntriesForCustomer(userId)) {
     await deps.queues.updateEntry({ ...entry, status: 'left', leftAt: timestamp });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Finding a business by its public code (customers)
+// ---------------------------------------------------------------------------
+
+/**
+ * The business behind an organization code (like "YVYS7W") and its public queues that aren't closed.
+ * Private queues are only reachable through their own link, so they are never listed.
+ */
+export async function findBusinessByCode(deps: OrganizationDeps, rawCode: string) {
+  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const organization = code.length >= 4 ? await deps.organizations.findOrganizationByCode(code) : null;
+  if (!organization || organization.status !== 'active') {
+    throw new QueueError(404, 'BUSINESS_NOT_FOUND', 'No business uses that code. Check it and try again.');
+  }
+  const queues = (await deps.queues.listQueuesForOrganization(organization.id))
+    .filter((queue) => queue.visibility === 'public' && queue.status !== 'closed');
+  const counts = await deps.queues.countActiveEntries(queues.map((queue) => queue.id));
+  return {
+    organization: {
+      name: organization.name,
+      publicCode: organization.publicCode,
+      logo: organization.logo ?? null,
+      customerAccess: customerAccessOf(organization)
+    },
+    queues: queues.map((queue) => ({
+      id: queue.id,
+      name: queue.name,
+      status: queue.status,
+      waitingCount: counts[queue.id]?.waiting ?? 0,
+      averageServiceMinutes: queue.averageServiceMinutes
+    }))
+  };
 }
 

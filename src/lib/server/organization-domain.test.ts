@@ -25,7 +25,7 @@ describe('organizations', () => {
     expect(world.users.get('ana')?.role).toBe('admin');
     const overview = await getMyOrganization(world.deps, me);
     expect(overview.organization).toMatchObject({ name: 'Student Services', ownerId: 'ana' });
-    expect(overview.organization.publicCode).toMatch(/^[A-Z2-9]{6}$/);
+    expect(overview.organization.publicCode).toMatch(/^[ACDEFGHJKLMNPQRTUVWXY34679]{6}$/);
   });
 
   it('allows only one organization per person', async () => {

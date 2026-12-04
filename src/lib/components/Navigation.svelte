@@ -22,7 +22,12 @@
   // The product's real destinations per role. Screens still on sample data live under /demo.
   let links = $derived.by(() => {
     if (!user) return [{ href: resolve('/business'), label: 'For business', wide: true }];
-    if (user.role === 'admin') return [{ href: resolve('/admin'), label: 'Dashboard', wide: false }];
+    if (user.role === 'admin') {
+      return [
+        { href: resolve('/admin'), label: 'Dashboard', wide: false },
+        { href: resolve('/host/dashboard'), label: 'Queues', wide: false }
+      ];
+    }
     if (user.role === 'host') return [{ href: resolve('/host/dashboard'), label: 'My queues', wide: false }];
     return [{ href: resolve('/join'), label: 'Join a queue', wide: false }];
   });
@@ -57,7 +62,7 @@
   onpointerdown={(event) => { if (accountOpen && !accountRoot?.contains(event.target as Node)) accountOpen = false; }}
 />
 
-<header class="border-b border-line bg-canvas">
+<header class="border-b border-line bg-canvas print:hidden">
   <nav aria-label="Main" class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
     <a class="inline-flex min-h-11 shrink-0 items-center rounded-control" href={resolve('/')} aria-label="LineFlow home">
       <Logo size={34} />
