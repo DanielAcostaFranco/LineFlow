@@ -8,6 +8,7 @@
   import TextField from '#lib/components/TextField.svelte';
   import { businessDate } from '#lib/service-timing.ts';
   import type { QueueDailySummary } from '#lib/server/queue-daily-summaries.ts';
+  import { loadSoundPreference, newArrivals, playChime, saveSoundPreference, unlockSound } from '#lib/client/join-chime.ts';
   import { elapsedLabel, HostApiError, hostRequest, waitedLabel, type HostEntry, type HostQueueDetail } from '#lib/client/host-api.ts';
 
   let { data } = $props();
@@ -35,6 +36,23 @@
   let closeAdmissionDialog = $state<ConfirmDialog>();
   let slotsFull = $derived(detail.called.length >= queue.serviceSlots);
 
+  // Chime when someone new joins. Ids already on screen at load don't count.
+  // svelte-ignore state_referenced_locally
+  let knownIds = new Set(detail.waiting.map((e) => e.id));
+  let soundOn = $state(true);
+  function toggleSound() {
+    soundOn = !soundOn;
+    saveSoundPreference(soundOn);
+    if (soundOn) { unlockSound(); playChime(); }
+  }
+  function noticeArrivals(waiting: HostEntry[]) {
+    const arrivals = newArrivals(knownIds, waiting);
+    for (const e of waiting) knownIds.add(e.id);
+    if (arrivals.length === 0) return;
+    announcement = arrivals.length === 1 ? `${arrivals[0].ticketCode} joined the line.` : `${arrivals.length} people joined the line.`;
+    if (soundOn) playChime();
+  }
+
   async function refresh() {
     try {
       const [next, daily] = await Promise.all([
@@ -43,6 +61,7 @@
       ]);
       clockOffset = Date.parse(next.serverTime) - Date.now();
       detail = next;
+      noticeArrivals(next.waiting);
       summaries = daily.summaries;
     } catch {
       // Keep showing the last known state; the next tick retries.
@@ -71,6 +90,10 @@
     const poll = setInterval(() => { if (document.visibilityState === 'visible' && !busy) refresh(); }, 5000);
     const network = () => { online = navigator.onLine; if (online) refresh(); };
     network();
+    soundOn = loadSoundPreference();
+    // Browsers block sound until the page is clicked or a key is pressed.
+    window.addEventListener('pointerdown', unlockSound);
+    window.addEventListener('keydown', unlockSound);
     window.addEventListener('online', network);
     window.addEventListener('offline', network);
     return () => {
@@ -78,6 +101,8 @@
       clearInterval(poll);
       window.removeEventListener('online', network);
       window.removeEventListener('offline', network);
+      window.removeEventListener('pointerdown', unlockSound);
+      window.removeEventListener('keydown', unlockSound);
     };
   });
 
@@ -217,7 +242,17 @@
     </div>
 
     <section aria-labelledby="waiting-heading" class="rounded-control border border-line bg-white p-5">
-      <h2 id="waiting-heading" class="font-medium">Waiting ({detail.waiting.length} / {queue.capacity})</h2>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="waiting-heading" class="font-medium">Waiting ({detail.waiting.length} / {queue.capacity})</h2>
+        <button type="button" class="inline-flex min-h-11 items-center gap-2 text-sm text-muted underline-offset-4 hover:underline"
+          aria-pressed={soundOn} onclick={toggleSound}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+            {#if !soundOn}<path d="M2 2l20 20" />{/if}
+          </svg>
+          {soundOn ? 'Sound on' : 'Sound off'}<span class="sr-only"> for new customers</span>
+        </button>
+      </div>
       <ol class="mt-3 divide-y divide-line">
         {#each detail.waiting as person (person.id)}
           <li class="flex flex-wrap items-center justify-between gap-2 py-3">

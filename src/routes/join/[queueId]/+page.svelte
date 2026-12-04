@@ -8,6 +8,8 @@
   import TextField from '#lib/components/TextField.svelte';
   import Turnstile from '#lib/components/Turnstile.svelte';
   import { apiErrorMessage, authLink, networkErrorMessage } from '#lib/client/auth-forms.ts';
+  import { soundReady, unlockSound } from '#lib/client/sound.ts';
+  import { alertTurn, allowScreenOff, keepScreenOn, notificationsSupported, requestNotifications, turnChange } from '#lib/client/turn-alerts.ts';
   import { estimatedWaitMinutes, finalMessages, type CustomerEntry, type PublicQueueView } from '#lib/client/customer-ticket.ts';
 
   let { data } = $props();
@@ -38,17 +40,56 @@
   let here = $derived(page.url.pathname);
   let wait = $derived(ticket ? estimatedWaitMinutes(ticket.position, view.minutesPerCustomer, queue.serviceSlots) : 0);
   let called = $derived(ticket?.status === 'called' && !finalStatus);
+  let isNext = $derived(ticket?.status === 'waiting' && ticket.position === 1 && !finalStatus);
+  let following = $derived(!!ticket && !finalStatus);
+
+  // Alerts: sound needs one tap first (iPhone rule); notifications need permission.
+  let soundOn = $state(false);
+  let notifyState = $state<NotificationPermission | 'unsupported'>('unsupported');
+  let repeat: ReturnType<typeof setInterval> | undefined;
+
+  async function enableSound() {
+    soundOn = await unlockSound();
+  }
+
+  async function enableNotifications() {
+    notifyState = await requestNotifications();
+  }
+
+  function stopRepeating() {
+    clearInterval(repeat);
+    repeat = undefined;
+  }
+
+  function announce(change: 'next' | 'called', entry: CustomerEntry) {
+    void alertTurn(change, { queueName: queue.name, ticketCode: entry.ticketCode, url: here });
+    if (change === 'called') {
+      // Repeat twice more in case they didn't hear it; any tap stops it.
+      stopRepeating();
+      let left = 2;
+      repeat = setInterval(() => {
+        if (!called || left-- <= 0) return stopRepeating();
+        void alertTurn('called', { queueName: queue.name, ticketCode: entry.ticketCode, url: here });
+      }, 8000);
+    }
+  }
+
+  // Keep the screen on while they're in line, so the page is still running when it's their turn.
+  $effect(() => {
+    if (following) keepScreenOn();
+    else allowScreenOff();
+  });
 
   async function refresh() {
     try {
-      const response = await fetch(`/api/queues/${queue.id}`);
+      const response = await fetch(`/api/queues/${queue.id}?view=customer`);
       if (!response.ok) return;
       const next = (await response.json()) as PublicQueueView;
       view = next;
       if (next.myEntry) {
-        const becameCalled = ticket?.status !== 'called' && next.myEntry.status === 'called';
+        const change = finalStatus ? null : turnChange(ticket, next.myEntry);
         ticket = next.myEntry;
-        if (becameCalled) notifyTurn();
+        if (change) announce(change, next.myEntry);
       } else if (ticket && !finalStatus) {
         // Our ticket left the line: find out how it ended.
         const entry = await fetch(`/api/entries/${ticket.id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -59,21 +100,35 @@
     }
   }
 
-  function notifyTurn() {
-    try { navigator.vibrate?.([200, 100, 200]); } catch { /* not supported */ }
-  }
-
   onMount(() => {
     const timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 5000);
-    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      refresh();
+      if (following) keepScreenOn();
+      soundOn = soundReady();
+    };
+    // Any tap turns sound on and stops a repeating "your turn" alert.
+    const onTap = () => { stopRepeating(); void enableSound(); };
+    notifyState = notificationsSupported() ? Notification.permission : 'unsupported';
     document.addEventListener('visibilitychange', onVisible);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+    window.addEventListener('pointerdown', onTap);
+    window.addEventListener('keydown', onTap);
+    return () => {
+      clearInterval(timer);
+      stopRepeating();
+      allowScreenOff();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pointerdown', onTap);
+      window.removeEventListener('keydown', onTap);
+    };
   });
 
   async function join(event?: SubmitEvent) {
     event?.preventDefault();
     if (pending) return;
     message = '';
+    void enableSound();
     if (!user) {
       nameError = name.trim() ? undefined : 'Enter your name so staff can call you.';
       if (nameError) { document.getElementById('guest-name')?.focus(); return; }
@@ -118,7 +173,7 @@
   function joinAgain() { ticket = null; finalStatus = null; captchaToken = ''; message = ''; }
 </script>
 
-<svelte:head><title>{called ? 'It’s your turn' : queue.name} | LineFlow</title></svelte:head>
+<svelte:head><title>{called ? '🔔 It’s your turn' : isNext ? 'You’re next' : queue.name} | LineFlow</title></svelte:head>
 
 <section class="mx-auto max-w-md">
   <header class="flex items-center gap-3">
@@ -141,21 +196,32 @@
     </div>
   {:else if ticket}
     <!-- Live ticket -->
-    <div class={['mt-6 rounded-control bg-white p-6 text-center', called ? 'border-2 border-action' : 'border border-line']} aria-live="polite">
-      <p class="text-sm text-muted">Ticket <strong class="text-ink tabular-nums">{ticket.ticketCode}</strong></p>
+    <div class={['mt-6 rounded-control p-6 text-center', called ? 'border-2 border-action bg-action text-white' : isNext ? 'border-2 border-action bg-sage' : 'border border-line bg-white']} aria-live="polite">
+      <p class={['text-sm', called ? 'text-white/80' : 'text-muted']}>Ticket <strong class={['tabular-nums', called ? 'text-white' : 'text-ink']}>{ticket.ticketCode}</strong></p>
       {#if called}
         <h2 class="mt-3 text-4xl font-medium">It’s your turn</h2>
-        <p class="mt-2 text-muted">Head to the counter now.</p>
+        <p class="mt-2 text-white/80">Head to the counter now.</p>
       {:else}
         <p class="mt-3 text-6xl font-medium tabular-nums">{ticket.position ?? '—'}</p>
         <p class="mt-1">Your place in line</p>
         <p class="mt-3 text-sm text-muted">
-          {#if ticket.position === 1}You’re next.{:else}{(ticket.position ?? 1) - 1} ahead of you · about {wait} min{/if}
+          {#if ticket.position === 1}<strong class="text-ink">You’re next. Get ready.</strong>{:else}{(ticket.position ?? 1) - 1} ahead of you · about {wait} min{/if}
         </p>
         {#if queue.status === 'paused'}<p class="mt-3 text-sm text-muted">The line is paused, but you keep your place.</p>{/if}
       {/if}
     </div>
-    <p class="mt-3 text-center text-sm text-muted">Keep this page open. It updates on its own.</p>
+    {#if !called}
+      <p class="mt-3 text-center text-sm text-muted">Keep this page open with your volume up. We’ll play a sound when you’re next and when it’s your turn.</p>
+      <div class="mt-3 flex flex-wrap justify-center gap-2">
+        {#if !soundOn}
+          <Button variant="secondary" onclick={enableSound}>Turn on sound alerts</Button>
+        {/if}
+        {#if notifyState === 'default'}
+          <Button variant="secondary" onclick={enableNotifications}>Also notify me</Button>
+        {/if}
+      </div>
+      {#if soundOn}<p class="mt-2 text-center text-sm text-muted">Sound alerts are on.</p>{/if}
+    {/if}
     <div class="mt-4"><FormAlert {message} /></div>
     {#if !called}
       <Button variant="secondary" class="mt-4 w-full" loading={pending} loadingLabel="Leaving…" onclick={() => leaveDialog?.open()}>Leave the line</Button>
