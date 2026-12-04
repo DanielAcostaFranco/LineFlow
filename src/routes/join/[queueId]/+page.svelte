@@ -173,11 +173,12 @@
   function joinAgain() { ticket = null; finalStatus = null; captchaToken = ''; message = ''; }
 </script>
 
-<svelte:head><title>{called ? '🔔 It’s your turn' : isNext ? 'You’re next' : queue.name} | LineFlow</title></svelte:head>
+<svelte:head><title>{called ? '🔔 It’s your turn' : isNext ? 'You’re next' : queue.name} | {view.organization.name || 'LineFlow'}</title></svelte:head>
 
 <section class="mx-auto max-w-md">
   <header class="flex items-center gap-3">
-    {#if view.organization.logo}<img src={view.organization.logo} alt="" class="size-12 rounded-control border border-line object-cover" />{/if}
+    {#if view.organization.logo}<img src={view.organization.logo} alt="" class="size-14 rounded-control border border-line bg-white object-cover" />
+    {:else}<span aria-hidden="true" class="grid size-14 place-items-center rounded-control bg-action text-xl font-medium text-white">{view.organization.name.trim()[0]?.toUpperCase()}</span>{/if}
     <div>
       <p class="text-sm text-muted">{view.organization.name}</p>
       <h1 class="text-2xl font-medium tracking-tight">{queue.name}</h1>

@@ -12,6 +12,7 @@
   import { authClient } from '#lib/client/auth.ts';
   import { apiErrorMessage, authErrorMessage, networkErrorMessage, validateName, validatePassword } from '#lib/client/auth-forms.ts';
   import { oauthErrorMessage } from '#lib/client/oauth.ts';
+  import { brandColorProblem, brandStyle, DEFAULT_BRAND_COLOR } from '#lib/brand.ts';
 
   let { data } = $props();
 
@@ -67,6 +68,36 @@
       return null;
     } catch {
       return networkErrorMessage();
+    }
+  }
+
+  // ---- Brand color (customer join and ticket pages) ----
+  // svelte-ignore state_referenced_locally
+  let brandColor = $state(data.business?.brandColor ?? DEFAULT_BRAND_COLOR);
+  let savedColor = $derived(data.business?.brandColor ?? DEFAULT_BRAND_COLOR);
+  let colorProblem = $derived(brandColorProblem(brandColor));
+  let savingColor = $state(false);
+  let colorMessage = $state('');
+  let colorStatus = $state('');
+
+  async function saveBrandColor(color: string | null) {
+    savingColor = true;
+    colorMessage = '';
+    colorStatus = '';
+    try {
+      const response = await fetch('/api/organization', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ brandColor: color })
+      });
+      if (!response.ok) { colorMessage = await apiErrorMessage(response, 'We couldn’t save the color.'); return; }
+      await invalidateAll();
+      brandColor = color ?? DEFAULT_BRAND_COLOR;
+      colorStatus = color ? 'Color saved.' : 'Back to LineFlow green.';
+    } catch {
+      colorMessage = networkErrorMessage();
+    } finally {
+      savingColor = false;
     }
   }
 
@@ -247,6 +278,27 @@
       {#if data.business.role === 'admin'}
         <div class="mt-5">
           <ImagePicker id="business-logo" label={`${data.business.name} logo`} image={data.business.logo} fallback={initials(data.business.name)} shape="square" onchange={saveLogo} />
+        </div>
+        <div class="mt-6">
+          <label for="brand-color" class="font-medium">Brand color</label>
+          <p class="mt-1 text-sm text-muted">Your logo and this color appear on the pages customers see when they join a line, so it looks like your own app.</p>
+          <div class="mt-3 flex flex-wrap items-center gap-3">
+            <input id="brand-color" type="color" bind:value={brandColor} aria-describedby="brand-color-problem"
+              class="h-11 w-16 cursor-pointer rounded-control border border-line bg-white p-1" />
+            <span class="font-mono text-sm uppercase">{brandColor}</span>
+            <span style={brandStyle(brandColor)} aria-hidden="true"
+              class="inline-flex min-h-11 items-center rounded-control bg-action px-4 text-sm font-medium text-white">Join the line</span>
+          </div>
+          {#if colorProblem}<p id="brand-color-problem" class="mt-2 text-sm text-red-700">{colorProblem}</p>{/if}
+          <div class="mt-3"><FormAlert message={colorMessage} /></div>
+          <div class="mt-3 flex flex-wrap items-center gap-3">
+            <Button variant="secondary" loading={savingColor} loadingLabel="Saving…" disabled={!!colorProblem || brandColor === savedColor}
+              onclick={() => saveBrandColor(brandColor)}>Save color</Button>
+            {#if data.business.brandColor}
+              <button type="button" class="min-h-11 text-sm underline underline-offset-4" disabled={savingColor} onclick={() => saveBrandColor(null)}>Use LineFlow green</button>
+            {/if}
+            {#if colorStatus}<p role="status" class="text-sm text-action">{colorStatus}</p>{/if}
+          </div>
         </div>
       {:else}
         <p class="mt-1 text-sm text-muted">You’re a host at {data.business.name}.</p>

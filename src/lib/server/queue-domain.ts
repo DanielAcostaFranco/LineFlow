@@ -441,7 +441,7 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
   const organization = await deps.organizations.getOrganization(queue.organizationId);
   return {
     queue: { ...publicQueue(queue), customerAccess: queueAccess(queue, organization), allowedEmailDomains: queue.allowedEmailDomains ?? [] },
-    organization: { name: organization?.name ?? '', logo: organization?.logo ?? null },
+    organization: { name: organization?.name ?? '', logo: organization?.logo ?? null, brandColor: organization?.brandColor ?? null },
     waitingCount: waiting.length,
     calledCount: called.length,
     /** Minutes per customer: the daily-summary estimate when the store has one, else measured from recent services. */
