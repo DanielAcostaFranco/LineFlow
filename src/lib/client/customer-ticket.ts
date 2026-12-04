@@ -5,7 +5,7 @@ export interface PublicQueueView {
     averageServiceMinutes: number; customerAccess: 'guest' | 'account' | 'verified_account' | 'organization_email';
     allowedEmailDomains: string[];
   };
-  organization: { name: string; logo: string | null };
+  organization: { name: string; logo: string | null; brandColor: string | null };
   waitingCount: number;
   calledCount: number;
   minutesPerCustomer: number;
@@ -28,7 +28,7 @@ export function estimatedWaitMinutes(position: number | null, minutesPerCustomer
 }
 
 export const finalMessages: Record<string, { title: string; body: string }> = {
-  completed: { title: 'You’ve been served', body: 'Thanks for waiting with LineFlow.' },
+  completed: { title: 'You’ve been served', body: 'Thanks for coming today!' },
   no_show: { title: 'You missed your turn', body: 'You were called but didn’t come to the counter. You can join the line again.' },
   skipped: { title: 'Your turn was skipped', body: 'Ask the staff if you think this was a mistake, or join the line again.' },
   left: { title: 'You left the line', body: 'Your place has been released.' },

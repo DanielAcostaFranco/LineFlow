@@ -12,7 +12,7 @@
   {#if data.business}
     <div class="flex items-center gap-3">
       {#if data.business.organization.logo}
-        <img src={data.business.organization.logo} alt="" class="size-12 rounded-control border border-line object-cover" />
+        <img src={data.business.organization.logo} alt="" class="h-12 w-auto max-w-40 shrink-0 object-contain" />
       {/if}
       <div>
         <h1 class="text-3xl font-medium tracking-tight">{data.business.organization.name}</h1>

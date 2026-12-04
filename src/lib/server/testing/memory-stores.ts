@@ -59,6 +59,12 @@ export function createMemoryDeps() {
       entries.set(entry.id, copy(entry));
     },
     async updateEntry(entry) { entries.set(entry.id, copy(entry)); },
+    async rateEntry(id, rating) {
+      const entry = entries.get(id);
+      if (!entry || entry.status !== 'completed' || entry.rating) return false;
+      entries.set(id, { ...entry, rating: { ...rating } });
+      return true;
+    },
     async listActiveEntriesForCustomer(customerId) {
       return [...entries.values()].filter((e) => e.customerId === customerId && isActive(e)).map(copy);
     },
