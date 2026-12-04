@@ -14,6 +14,8 @@ export interface HostQueueDetail {
   queue: {
     id: string; name: string; status: 'open' | 'paused' | 'closed'; capacity: number; serviceSlots: number;
     averageServiceMinutes: number; visibility: 'public' | 'private'; timezone: string;
+    /** Business date (YYYY-MM-DD) on which admission was closed for the rest of the day. */
+    admissionClosedOn?: string;
   };
   called: HostEntry[];
   waiting: HostEntry[];

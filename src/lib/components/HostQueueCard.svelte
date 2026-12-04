@@ -39,6 +39,7 @@
   <p class="mt-4 text-sm"><strong class="text-2xl font-medium tabular-nums">{queue.waitingCount}</strong> / {queue.capacity} waiting</p>
   <div class="mt-2 h-2 rounded-full bg-sage" role="presentation"><div class="h-2 rounded-full bg-action" style={`width:${percent}%`}></div></div>
   <p class="mt-2 text-sm text-muted">{queue.servingCount} being served</p>
+  <p class="mt-1 text-sm text-muted">Estimated service: {Math.round(queue.avgServiceMinutes * 10) / 10} min</p>
   <div class="mt-auto flex items-center justify-between gap-2 pt-4">
     <a href={href ?? resolve('/host/queues/[id]', { id: queue.id })} aria-label={'Manage queue ' + queue.name}
       class="inline-flex min-h-11 items-center rounded-control border border-line bg-white px-4 font-medium text-ink">Manage queue</a>
