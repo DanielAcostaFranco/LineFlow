@@ -83,7 +83,6 @@ export interface QueueEntry {
   /** When the host started serving a called customer (they arrived at the counter). */
   serviceStartedAt?: string;
   completedAt?: string;
-  serviceStartedAt?: string;
   skippedAt?: string;
   noShowAt?: string;
   leftAt?: string;
@@ -438,19 +437,15 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
   }
   // Private queues aren't listed anywhere, but their link works: having the link is the access.
   const mine = entries.find((entry) => entry.customerId === actor.id && isActiveEntry(entry));
-  if (queue.visibility === 'private' && !mine && actor.organizationId !== queue.organizationId) {
-    throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
-  }
   queue.averageServiceMinutes = await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
-  const customerAccess = customerAccessOf(await deps.organizations.getOrganization(queue.organizationId));
   const organization = await deps.organizations.getOrganization(queue.organizationId);
   return {
     queue: { ...publicQueue(queue), customerAccess: queueAccess(queue, organization), allowedEmailDomains: queue.allowedEmailDomains ?? [] },
     organization: { name: organization?.name ?? '', logo: organization?.logo ?? null },
     waitingCount: waiting.length,
     calledCount: called.length,
-    /** Minutes per customer: measured from recent services, or the queue's estimate. */
-    minutesPerCustomer: serviceTiming(entries, queue.averageServiceMinutes).averageMinutes,
+    /** Minutes per customer: the daily-summary estimate when the store has one, else measured from recent services. */
+    minutesPerCustomer: deps.queues.getServiceEstimate ? queue.averageServiceMinutes : serviceTiming(entries, queue.averageServiceMinutes).averageMinutes,
     myEntry: mine ? publicEntry(mine, entries) : null,
     serverTime: now()
   };
@@ -478,11 +473,11 @@ export async function joinQueue(
   } else if ((access === 'verified_account' || access === 'organization_email') && !actor.verifiedEmail) {
     throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to join this queue. Check your inbox for the link.');
   }
-  if (queue.admissionClosedOn === businessDate(Date.now(), queue.timezone)) throw new QueueError(409, 'ADMISSION_CLOSED', 'Admission is closed for today.');
   if (access === 'organization_email' && !emailMatchesDomains(actor.email, queue.allowedEmailDomains ?? [])) {
     const list = (queue.allowedEmailDomains ?? []).map((domain) => `@${domain}`).join(' or ');
     throw new QueueError(403, 'EMAIL_DOMAIN_NOT_ALLOWED', `This line is only for people with an ${list} email.`);
   }
+  if (queue.admissionClosedOn === businessDate(Date.now(), queue.timezone)) throw new QueueError(409, 'ADMISSION_CLOSED', 'Admission is closed for today.');
   if (queue.status !== 'open') throw new QueueError(409, 'QUEUE_NOT_OPEN', 'This queue is not accepting customers right now.');
   if (await deps.queues.findActiveEntry(queueId, actor.id)) {
     throw new QueueError(409, 'ALREADY_JOINED', 'You already have an active ticket in this queue.');
@@ -543,15 +538,6 @@ export async function advanceNext(deps: Deps, actor: Actor, queueId: string): Pr
   return updated;
 }
 
-/** Starts timing only once the customer is actually being attended. */
-export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
-  const entry = requireEntry(await deps.queues.getEntry(entryId));
-  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
-  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only called customers can start service.');
-  if (entry.serviceStartedAt) return entry;
-  const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
-  await deps.queues.updateEntry(updated);
-  return requireEntry(await deps.queues.getEntry(entryId));
 // ---------------------------------------------------------------------------
 // Service timing (server-authoritative)
 // ---------------------------------------------------------------------------
@@ -581,15 +567,15 @@ export function serviceTiming(entries: QueueEntry[], initialMinutes: number) {
   return { averageMinutes, measured, sampleCount: samples.length, completedCount: entries.filter((e) => e.status === 'completed').length };
 }
 
-/** The called customer arrived: start their service timer. Idempotent. */
+/** Starts timing only once the customer is actually being attended. */
 export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
   const entry = requireEntry(await deps.queues.getEntry(entryId));
   assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
-  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Call this customer before serving them.');
+  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only called customers can start service.');
   if (entry.serviceStartedAt) return entry;
-  const updated: QueueEntry = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
+  const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
   await deps.queues.updateEntry(updated);
-  return updated;
+  return requireEntry(await deps.queues.getEntry(entryId));
 }
 
 /** Marks a called customer as served. */

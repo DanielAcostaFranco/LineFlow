@@ -92,8 +92,9 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
     async createQueue(queue) { await queues.insertOne(toDoc(queue)); },
     async getQueue(id) { return fromDoc<QueueRecord>(await queues.findOne({ _id: id })); },
     async updateQueue(queue) { await reconcile(queue.id, async session => { await queues.replaceOne({ _id: queue.id }, toDoc(queue), { session }); }); },
-    async updateQueue(queue) { await queues.replaceOne({ _id: queue.id }, toDoc(queue)); },
     async deleteQueue(id) {
+      // Admin delete removes the queue with its whole history, daily summaries included.
+      await summaries.deleteMany({ queueId: id });
       await entries.deleteMany({ queueId: id });
       await queues.deleteOne({ _id: id });
     },
