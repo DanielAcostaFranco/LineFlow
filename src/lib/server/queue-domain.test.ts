@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addMember, createOrganization, removeMember } from './organization-domain';
 import {
-  advanceNext, assignHosts, completeEntry, createQueue, getQueueDetail, joinQueue, leaveQueue,
-  listQueues, removeEntry, transitionQueue, updateQueue
+  advanceNext, assignHosts, closeAdmission, completeEntry, createQueue, deleteQueue, getDailySummaries, getQueueDetail,
+  joinQueue, leaveQueue, listQueues, removeEntry, startService, transitionQueue, updateQueue
 } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
@@ -184,5 +184,75 @@ describe('turns', () => {
     const { entry } = await joinQueue(world.deps, await actor('cam'), queueId);
     await transitionQueue(world.deps, await actor('ana'), queueId, 'closed');
     expect(world.entries.get(entry.id)).toMatchObject({ status: 'closed', closedReason: 'queue_closed' });
+  });
+});
+
+describe('per-queue access and deletion', () => {
+  let queueId: string;
+  beforeEach(async () => {
+    queueId = (await setup()).id;
+    world.addUser('stu', 'stu@cs.byu.edu');
+    world.addUser('unv', 'unv@byu.edu', false);
+    await transitionQueue(world.deps, await actor('ana'), queueId, 'open');
+  });
+
+  it('lets admins edit name, visibility and who can join; hosts cannot', async () => {
+    const queue = await updateQueue(world.deps, await actor('ana'), queueId, { name: 'Help desk', visibility: 'private', customerAccess: 'account' });
+    expect(queue).toMatchObject({ name: 'Help desk', visibility: 'private', customerAccess: 'account' });
+    await expectError(updateQueue(world.deps, await actor('hal'), queueId, { customerAccess: 'guest' }), 400, 'INVALID_INPUT');
+  });
+
+  it('limits a queue to verified emails on its domains', async () => {
+    await expectError(updateQueue(world.deps, await actor('ana'), queueId, { customerAccess: 'organization_email' }), 400, 'EMAIL_DOMAIN_REQUIRED');
+    await updateQueue(world.deps, await actor('ana'), queueId, { customerAccess: 'organization_email', allowedEmailDomains: ['@BYU.edu'] });
+    expect((await world.deps.queues.getQueue(queueId))?.allowedEmailDomains).toEqual(['byu.edu']);
+    await expectError(joinQueue(world.deps, await actor('cam'), queueId), 403, 'EMAIL_DOMAIN_NOT_ALLOWED');
+    await expectError(joinQueue(world.deps, await world.actorFor('unv', false), queueId), 403, 'EMAIL_NOT_VERIFIED');
+    await expectError(joinQueue(world.deps, { ...(await actor('cam')), isGuest: true }, queueId, { name: 'G' }), 401, 'ACCOUNT_REQUIRED');
+    expect((await joinQueue(world.deps, await actor('stu'), queueId)).entry.status).toBe('waiting');
+  });
+
+  it('lets only admins delete a queue, with its entries', async () => {
+    await joinQueue(world.deps, await actor('cam'), queueId);
+    await expectError(deleteQueue(world.deps, await actor('hal'), queueId), 403, 'FORBIDDEN');
+    await deleteQueue(world.deps, await actor('ana'), queueId);
+    expect(await world.deps.queues.getQueue(queueId)).toBeNull();
+    expect([...world.entries.values()].filter((e) => e.queueId === queueId)).toHaveLength(0);
+  });
+});
+
+describe('service timing and summary permissions', () => {
+  it('starts only called visits, preserves the start on retry and restricts access', async () => {
+    const q = await setup();
+    await transitionQueue(world.deps, await actor('hal'), q.id, 'open');
+    const { entry } = await joinQueue(world.deps, await actor('cam'), q.id);
+    await expectError(startService(world.deps, await actor('hal'), entry.id), 409, 'INVALID_ENTRY_TRANSITION');
+    await advanceNext(world.deps, await actor('hal'), q.id);
+    await expectError(startService(world.deps, await actor('hil'), entry.id), 403, 'FORBIDDEN');
+    const started = await startService(world.deps, await actor('hal'), entry.id);
+    expect(started.serviceStartedAt).toBeTruthy();
+    expect((await startService(world.deps, await actor('hal'), entry.id)).serviceStartedAt).toBe(started.serviceStartedAt);
+    await expectError(getDailySummaries(world.deps, await actor('cam'), q.id), 403, 'FORBIDDEN');
+    await expectError(getDailySummaries(world.deps, await actor('hil'), q.id), 403, 'FORBIDDEN');
+    expect(await getDailySummaries(world.deps, await actor('hal'), q.id)).toEqual([]);
+  });
+});
+
+describe('daily admission close', () => {
+  it('blocks new joins and reopening while allowing existing tickets to finish', async () => {
+    const q = await setup();
+    await transitionQueue(world.deps, await actor('hal'), q.id, 'open');
+    const { entry } = await joinQueue(world.deps, await actor('cam'), q.id);
+    await expectError(closeAdmission(world.deps, await actor('hil'), q.id), 403, 'FORBIDDEN');
+    await closeAdmission(world.deps, await actor('hal'), q.id);
+    expect((await world.deps.queues.getEntry(entry.id))?.status).toBe('waiting');
+    await expectError(joinQueue(world.deps, await actor('cy'), q.id), 409, 'ADMISSION_CLOSED');
+    await expectError(transitionQueue(world.deps, await actor('hal'), q.id, 'open'), 409, 'ADMISSION_CLOSED');
+    await advanceNext(world.deps, await actor('hal'), q.id);
+    await startService(world.deps, await actor('hal'), entry.id);
+    expect((await completeEntry(world.deps, await actor('hal'), entry.id)).status).toBe('completed');
+    const saved = (await world.deps.queues.getQueue(q.id))!;
+    await world.deps.queues.updateQueue({ ...saved, admissionClosedOn: '2000-01-01' });
+    expect((await transitionQueue(world.deps, await actor('hal'), q.id, 'open')).status).toBe('open');
   });
 });

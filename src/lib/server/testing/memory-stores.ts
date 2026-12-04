@@ -19,6 +19,10 @@ export function createMemoryDeps() {
     async createQueue(queue) { queues.set(queue.id, copy(queue)); },
     async getQueue(id) { return copy(queues.get(id) ?? null); },
     async updateQueue(queue) { queues.set(queue.id, copy(queue)); },
+    async deleteQueue(id) {
+      for (const [entryId, entry] of entries) if (entry.queueId === id) entries.delete(entryId);
+      queues.delete(id);
+    },
     async listQueuesForOrganization(organizationId) { return [...queues.values()].filter((q) => q.organizationId === organizationId).map(copy); },
     async listQueuesForHost(organizationId, userId) {
       return [...queues.values()].filter((q) => q.organizationId === organizationId && q.hostIds.includes(userId)).map(copy);
@@ -55,6 +59,12 @@ export function createMemoryDeps() {
       entries.set(entry.id, copy(entry));
     },
     async updateEntry(entry) { entries.set(entry.id, copy(entry)); },
+    async rateEntry(id, rating) {
+      const entry = entries.get(id);
+      if (!entry || entry.status !== 'completed' || entry.rating) return false;
+      entries.set(id, { ...entry, rating: { ...rating } });
+      return true;
+    },
     async listActiveEntriesForCustomer(customerId) {
       return [...entries.values()].filter((e) => e.customerId === customerId && isActive(e)).map(copy);
     },
@@ -66,6 +76,7 @@ export function createMemoryDeps() {
   const orgRepo: OrganizationRepository = {
     async createOrganization(organization) { organizations.set(organization.id, copy(organization)); },
     async getOrganization(id) { return copy(organizations.get(id) ?? null); },
+    async findOrganizationByCode(publicCode) { return copy([...organizations.values()].find((o) => o.publicCode === publicCode) ?? null); },
     async updateOrganization(organization) { organizations.set(organization.id, copy(organization)); },
     async createMember(member) {
       if ([...members.values()].some((m) => m.userId === member.userId && m.status === 'active')) {

@@ -29,6 +29,6 @@ describe('account settings page', () => {
 
 	it('includes the business logo for admins', async () => {
 		const data = await call({ user, membership: { organizationId: 'org-1', role: 'admin' } });
-		expect(data.business).toEqual({ name: 'Student Services', logo: null, isOwner: true });
+		expect(data.business).toEqual({ name: 'Student Services', logo: null, brandColor: null, isOwner: true, role: 'admin' });
 	});
 });

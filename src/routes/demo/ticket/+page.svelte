@@ -5,6 +5,7 @@
   import ConnectionStatus from '#lib/components/ConnectionStatus.svelte';
   import QueueTicket from '#lib/components/QueueTicket.svelte';
   import ShareQueueButton from '#lib/components/ShareQueueButton.svelte';
+  import { releaseMockPlace } from '#lib/mock-queue-service.ts';
   import { activeTicket } from '#lib/active-ticket.svelte.ts';
   import { advance, announcements, withStatus, type Connection } from '#lib/mock-ticket-updates.ts';
   import type { QueueTicket as Ticket } from '#lib/queue.ts';
@@ -31,7 +32,8 @@
   }
 
   function leave() {
-    if (!active) return;
+    if (!active || !canLeave) return;
+    releaseMockPlace(active.queue.id, active.ticket.number);
     update(withStatus(active.ticket, 'left'));
     heading.focus();
   }

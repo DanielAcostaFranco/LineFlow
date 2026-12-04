@@ -27,7 +27,7 @@ try {
   const existing = await db.collection('organizationMembers').findOne({ userId, status: 'active' });
   if (existing) throw new Error(`${email} already belongs to organization ${existing.organizationId}.`);
 
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const alphabet = 'ACDEFGHJKLMNPQRTUVWXY34679';
   const publicCode = Array.from(randomBytes(6), (byte) => alphabet[byte % alphabet.length]).join('');
   const now = new Date().toISOString();
   const organizationId = randomUUID();

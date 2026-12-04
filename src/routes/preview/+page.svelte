@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Logo from '#lib/components/Logo.svelte';
   import Button from '#lib/components/Button.svelte';
   import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
   import QueueTicket from '#lib/components/QueueTicket.svelte';
@@ -22,6 +23,20 @@
 </script>
 <svelte:head><title>Component preview | LineFlow</title></svelte:head>
 <h1 bind:this={previewHeading} tabindex="-1" class="text-3xl font-medium tracking-tight">Component preview</h1>
+<section aria-labelledby="brand-logo" class="mt-8">
+  <h2 id="brand-logo" class="text-xl font-medium">Logo</h2>
+  <article class="mt-4 rounded-control border border-line bg-white p-5 lg:max-w-md">
+    <div class="flex min-h-24 items-center"><Logo size={40} /></div>
+    <h3 class="mt-4 text-sm font-medium">L-path (official)</h3>
+    <p class="mt-1 text-sm text-muted">An L that ends in a dot: the line reaching your turn.</p>
+    <div class="mt-5 flex items-center gap-3 border-t border-line pt-4" aria-label="Icon sizes">
+      <Logo size={24} wordmark={false} />
+      <Logo size={32} wordmark={false} />
+      <Logo size={44} wordmark={false} />
+      <span class="rounded-control bg-action p-2"><Logo size={32} wordmark={false} variant="light" /></span>
+    </div>
+  </article>
+</section>
 <div class="mt-6 grid items-start gap-6 md:grid-cols-2">
   <section class="space-y-5 rounded-control border border-line bg-white p-5">
     <form onsubmit={(event) => { event.preventDefault(); findTicket(); }}>

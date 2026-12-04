@@ -1,8 +1,13 @@
 import { isGoogleAuthEnabled } from '../lib/server/auth';
 import { captchaSiteKey } from '../lib/server/captcha';
+import { deps } from '../lib/server/queue-repository';
 import type { LayoutServerLoad } from './$types';
 
-export const load = (({ locals }) => ({
+export const load = (async ({ locals }) => ({
+	/** Admins and hosts see the whole app in their business's brand color. */
+	staffBrandColor: locals.membership
+		? ((await deps.organizations.getOrganization(locals.membership.organizationId))?.brandColor ?? null)
+		: null,
 	user: locals.user
 		? {
 				email: locals.user.email,

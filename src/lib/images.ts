@@ -1,6 +1,6 @@
 /**
- * Profile photos and business logos are stored as small data URLs (resized in the browser to
- * 256×256), so no separate file storage is needed. These limits are enforced on the server.
+ * Profile photos (256×256) and business logos (up to 512×256, keeping their shape) are stored
+ * as small data URLs resized in the browser, so no separate file storage is needed. These limits are enforced on the server.
  */
 export const IMAGE_MAX_BYTES = 150 * 1024;
 const DATA_URL = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;

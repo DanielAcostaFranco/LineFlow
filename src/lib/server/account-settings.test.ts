@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { imageProblem } from '../images';
 import { assertValidProfileUpdate } from './auth/profile-policy';
 import { addMember, changeMemberRole, createOrganization, getMyOrganization, prepareAccountDeletion, updateOrganization } from './organization-domain';
-import { createQueue, joinQueue, transitionQueue } from './queue-domain';
+import { createQueue, getQueueDetail, joinQueue, transitionQueue } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
 const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -47,6 +47,40 @@ describe('business logo', () => {
 	it('is admin-only', async () => {
 		await addMember(world.deps, await actor('ana'), { email: 'hal@example.com' });
 		await expect(updateOrganization(world.deps, await actor('hal'), { logo: tinyPng })).rejects.toMatchObject({ status: 403 });
+	});
+});
+
+describe('business name', () => {
+	it('lets an admin rename the business and keeps its code', async () => {
+		const before = (await getMyOrganization(world.deps, await actor('ana'))).organization;
+		await updateOrganization(world.deps, await actor('ana'), { name: '  Campus Services  ' });
+		const after = (await getMyOrganization(world.deps, await actor('ana'))).organization;
+		expect(after.name).toBe('Campus Services');
+		expect(after.publicCode).toBe(before.publicCode);
+	});
+
+	it('rejects names that are too short, and hosts', async () => {
+		await expect(updateOrganization(world.deps, await actor('ana'), { name: 'A' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+		await addMember(world.deps, await actor('ana'), { email: 'hal@example.com' });
+		await expect(updateOrganization(world.deps, await actor('hal'), { name: 'Hal’s place' })).rejects.toMatchObject({ status: 403 });
+	});
+});
+
+describe('brand color', () => {
+	it('lets an admin set a readable color, shows it to customers and can reset it', async () => {
+		await updateOrganization(world.deps, await actor('ana'), { brandColor: '#1A4FA0' });
+		expect((await getMyOrganization(world.deps, await actor('ana'))).organization.brandColor).toBe('#1a4fa0');
+		const queue = await createQueue(world.deps, await actor('ana'), { name: 'Front desk', capacity: 5 });
+		await transitionQueue(world.deps, await actor('ana'), queue.id, 'open');
+		const view = await getQueueDetail(world.deps, await world.actorFor('cam'), queue.id);
+		expect('organization' in view && view.organization?.brandColor).toBe('#1a4fa0');
+		await updateOrganization(world.deps, await actor('ana'), { brandColor: null });
+		expect((await getMyOrganization(world.deps, await actor('ana'))).organization.brandColor).toBeNull();
+	});
+
+	it('rejects colors too light for white button text', async () => {
+		await expect(updateOrganization(world.deps, await actor('ana'), { brandColor: '#ffee00' }))
+			.rejects.toMatchObject({ code: 'INVALID_INPUT' });
 	});
 });
 

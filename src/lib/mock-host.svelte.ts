@@ -1,3 +1,6 @@
+import { readHostTiming, writeHostTiming, refreshTiming, applyHostAction, type HostTiming, type HostAction } from './mock-host-timing';
+import { freezeCutoff, serviceAverage } from './service-timing';
+import { updateMockQueue } from './mock-queue-service';
 // Mock host data and sign-in for UI 06. No real authentication, permissions or database writes.
 export type HostQueueStatus = 'open' | 'paused' | 'closed';
 
@@ -40,70 +43,50 @@ let queues = hostQueueFixtures.map((q) => ({ ...q }));
 export async function fetchHostQueues(mode: DashboardMode = 'normal'): Promise<HostQueue[]> {
   await delay(700);
   if (mode === 'error') throw new Error('network');
-  return mode === 'empty' ? [] : queues.map((q) => ({ ...q }));
+  if (mode === 'empty') return [];
+  return queues.map(q => { const timing = getTiming(q); return timingQueue(q, timing); });
 }
 
-/** New mock queues always start closed with nobody waiting. */
-export async function createHostQueue(name: string, capacity: number): Promise<HostQueue> {
-  await delay(600);
-  const id = name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) + String(queues.length + 1);
-  const queue: HostQueue = { id, name, status: 'closed', capacity, waitingCount: 0, servingCount: 0, avgServiceMinutes: 5 };
-  queues = [...queues, queue];
-  return { ...queue };
+export interface QueueDetail { queue: HostQueue; timing: HostTiming }
+
+function getTiming(queue: HostQueue): HostTiming {
+  const saved = readHostTiming(queue.id);
+  if (saved) return saved;
+  const now = Date.now();
+  const timing: HostTiming = {
+    waiting: Array.from({ length: queue.waitingCount }, (_, i) => ({ number: `A–${String(i + 23).padStart(3, '0')}`, name: ['Alex R.', 'Jordan P.', 'Taylor M.'][i % 3] })),
+    active: Array.from({ length: queue.servingCount }, (_, i) => ({ number: `A–${String(i + 21).padStart(3, '0')}`, name: ['Sam K.', 'Riley S.'][i % 2] })),
+    samples: [], status: queue.status, initialMinutes: 20, closingTime: '17:00', timeZone: 'America/Boise',
+    capacity: queue.capacity, slots: Math.max(1, queue.servingCount), day: queue.status === 'closed' ? null : freezeCutoff(now, 'America/Boise', '17:00', 20), closedForDay: null
+  };
+  const refreshed = refreshTiming(timing, now);
+  writeHostTiming(queue.id, refreshed);
+  return refreshed;
 }
-
-export function validateQueueForm(name: string, capacity: string, existing: HostQueue[]) {
-  const errors: { name?: string; capacity?: string } = {};
-  const trimmed = name.trim();
-  if (trimmed.length < 3) errors.name = 'Enter a queue name of at least 3 characters.';
-  else if (trimmed.length > 40) errors.name = 'Keep the name to 40 characters or fewer.';
-  else if (existing.some((q) => q.name.toLowerCase() === trimmed.toLowerCase())) errors.name = 'You already have a queue with this name.';
-  const n = Number(capacity);
-  if (capacity.trim() === '' || !Number.isInteger(n)) errors.capacity = 'Enter capacity as a whole number.';
-  else if (n < 1 || n > 500) errors.capacity = 'Capacity must be between 1 and 500.';
-  return errors;
+function timingQueue(queue: HostQueue, timing: HostTiming): HostQueue {
+  const next = { ...queue, capacity: timing.capacity, status: timing.status, waitingCount: timing.waiting.length, servingCount: timing.active.filter(p => p.startedAt !== undefined).length, avgServiceMinutes: serviceAverage(timing.samples, timing.initialMinutes).minutes };
+  updateMockQueue(next, timing.day?.cutoffAt);
+  return next;
 }
-
-// ---- UI 07: queue detail and controls (local mock state only) ----
-export interface QueueEntry { number: string; name: string; joinedMinutesAgo: number }
-export interface QueueDetail { queue: HostQueue; nowServing: QueueEntry | null; waiting: QueueEntry[] }
-
-const NAMES = ['Alex R.', 'Jordan P.', 'Sam K.', 'Taylor M.', 'Riley S.', 'Casey L.', 'Morgan D.', 'Jamie T.', 'Avery N.', 'Quinn B.'];
-
-function entry(index: number): QueueEntry {
-  return { number: `A–${String(21 + index).padStart(3, '0')}`, name: NAMES[index % NAMES.length], joinedMinutesAgo: Math.max(1, 30 - index * 3) };
-}
-
-/** Builds the detail view from the same fixture the dashboard uses, so counts match. */
 export async function fetchQueueDetail(id: string, fail = false): Promise<QueueDetail | null> {
   await delay(600);
-  if (fail) throw new Error('network');
-  const queue = queues.find((q) => q.id === id);
+  if (fail) throw new Error('Couldn’t load this queue. Try again.');
+  const queue = queues.find(q => q.id === id);
   if (!queue) return null;
-  const serving = Math.min(queue.servingCount, 1);
-  return {
-    queue: { ...queue },
-    nowServing: serving ? entry(0) : null,
-    waiting: Array.from({ length: queue.waitingCount }, (_, i) => entry(i + serving))
-  };
+  const timing = getTiming(queue);
+  return { queue: timingQueue(queue, timing), timing };
 }
-
-/** Saves settings or status to the mock store. failNext simulates a save error. */
-export async function saveHostQueue(next: HostQueue, failNext = false): Promise<HostQueue> {
-  await delay(700);
-  if (failNext) throw new Error('save');
-  queues = queues.map((q) => (q.id === next.id ? { ...next } : q));
-  return { ...next };
+export async function changeHostQueue(id: string, action: HostAction, fail = false): Promise<QueueDetail> {
+  await delay(400);
+  if (fail) throw new Error('Couldn’t save this change. Please retry.');
+  if (typeof navigator !== 'undefined' && !navigator.onLine) throw new Error('You’re offline. Reconnect before changing the queue.');
+  const queue = queues.find(q => q.id === id);
+  if (!queue) throw new Error('Queue not found.');
+  const timing = applyHostAction(getTiming(queue), action, Date.now());
+  writeHostTiming(id, timing);
+  return { queue: timingQueue(queue, timing), timing };
 }
-
-export function validateSettings(capacity: string, avgMinutes: string, waitingNow: number) {
-  const errors: { capacity?: string; avgMinutes?: string } = {};
-  const c = Number(capacity);
-  if (capacity.trim() === '' || !Number.isInteger(c)) errors.capacity = 'Enter capacity as a whole number.';
-  else if (c < 1 || c > 500) errors.capacity = 'Capacity must be between 1 and 500.';
-  else if (c < waitingNow) errors.capacity = `Capacity can’t be lower than the ${waitingNow} people already waiting.`;
-  const m = Number(avgMinutes);
-  if (avgMinutes.trim() === '' || !Number.isInteger(m)) errors.avgMinutes = 'Enter minutes as a whole number.';
-  else if (m < 1 || m > 120) errors.avgMinutes = 'Average service time must be between 1 and 120 minutes.';
-  return errors;
+export function refreshHostDetail(detail: QueueDetail): QueueDetail {
+  const timing = refreshTiming(readHostTiming(detail.queue.id) ?? detail.timing, Date.now());
+  return { queue: timingQueue(detail.queue, timing), timing };
 }

@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { UserRole } from './schemas/user';
 import { imageProblem } from '../images';
+import { brandColorProblem } from '../brand';
 import { assertAdmin, parseInput, QueueError, type Actor, type QueueRepository } from './queue-domain';
 
 // ---------------------------------------------------------------------------
@@ -35,6 +36,8 @@ export interface OrganizationRecord {
   customerAccess?: CustomerAccess;
   /** Small square image as a data URL (see `src/lib/images.ts`), or null/missing for none. */
   logo?: string | null;
+  /** Hex color for the customer pages (join and ticket), or null/missing for LineFlow green. */
+  brandColor?: string | null;
   status: 'active' | 'deactivated';
   ownerId: string;
   createdAt: string;
@@ -86,6 +89,7 @@ export interface UserDirectory {
 export interface OrganizationRepository {
   createOrganization(organization: OrganizationRecord): Promise<void>;
   getOrganization(id: string): Promise<OrganizationRecord | null>;
+  findOrganizationByCode(publicCode: string): Promise<OrganizationRecord | null>;
   updateOrganization(organization: OrganizationRecord): Promise<void>;
   /** Must reject a second active membership for the same user. */
   createMember(member: MemberRecord): Promise<void>;
@@ -134,12 +138,19 @@ const LogoSchema = z.string().max(250_000).superRefine((value, ctx) => {
   if (problem) ctx.addIssue({ code: 'custom', message: problem });
 });
 
+const BrandColorSchema = z.string().trim().toLowerCase().superRefine((value, ctx) => {
+  const problem = brandColorProblem(value);
+  if (problem) ctx.addIssue({ code: 'custom', message: problem });
+});
+
 const UpdateOrganizationInputSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   timezone: TimezoneSchema.optional(),
   customerAccess: z.enum(CUSTOMER_ACCESS_MODES).optional(),
   /** A data URL to set the logo, or null to remove it. */
-  logo: LogoSchema.nullable().optional()
+  logo: LogoSchema.nullable().optional(),
+  /** A hex color like #1a4fa0, or null to go back to LineFlow green. */
+  brandColor: BrandColorSchema.nullable().optional()
 }).strict();
 
 const MemberInputSchema = z.object({
@@ -152,8 +163,8 @@ const MemberInputSchema = z.object({
 // ---------------------------------------------------------------------------
 
 function publicCode(): string {
-  // No 0/O/1/I to keep codes easy to read aloud.
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  // No look-alikes (0/O, 1/I, 5/S, 2/Z, 8/B) so codes are easy to read and type.
+  const alphabet = 'ACDEFGHJKLMNPQRTUVWXY34679';
   return Array.from(randomBytes(6), (byte) => alphabet[byte % alphabet.length]).join('');
 }
 
@@ -284,7 +295,7 @@ export async function changeMemberRole(deps: OrganizationDeps, actor: Actor, use
   const member = await requireMember(deps, organizationId, userId);
   if (member.role === role) return member;
   const organization = await requireOrganization(deps, organizationId);
-  if (userId === organization.ownerId) throw new QueueError(409, 'OWNER_ROLE_LOCKED', 'The organization owner must stay an admin.');
+  if (userId === organization.ownerId) throw new QueueError(409, 'OWNER_ROLE_LOCKED', 'The owner must stay an admin. Transfer ownership first.');
   await assertNotLastAdmin(deps, member);
   const next = { ...member, role, updatedAt: now() };
   await deps.organizations.updateMember(next);
@@ -297,12 +308,51 @@ export async function removeMember(deps: OrganizationDeps, actor: Actor, userId:
   const organizationId = assertAdmin(actor);
   const member = await requireMember(deps, organizationId, userId);
   const organization = await requireOrganization(deps, organizationId);
-  if (userId === organization.ownerId) throw new QueueError(409, 'OWNER_CANNOT_BE_REMOVED', 'The organization owner cannot be removed.');
+  if (userId === organization.ownerId) throw new QueueError(409, 'OWNER_CANNOT_BE_REMOVED', 'The owner can’t be removed. Transfer ownership first.');
   await assertNotLastAdmin(deps, member);
   const timestamp = now();
   await deps.organizations.updateMember({ ...member, status: 'revoked', revokedAt: timestamp, updatedAt: timestamp });
   await deps.queues.removeHostFromQueues(organizationId, userId);
   await deps.users.setRole(userId, 'customer');
+}
+
+/**
+ * The owner hands the organization to another admin. The previous owner stays an admin and can
+ * then change their own role or leave like anyone else.
+ */
+export async function transferOwnership(deps: OrganizationDeps, actor: Actor, rawInput: unknown) {
+  const organizationId = assertAdmin(actor);
+  const { userId } = parseInput(z.object({ userId: z.string().min(1) }), rawInput);
+  const organization = await requireOrganization(deps, organizationId);
+  if (organization.ownerId !== actor.id) {
+    throw new QueueError(403, 'OWNER_ONLY', 'Only the current owner can transfer ownership.');
+  }
+  if (userId === actor.id) throw new QueueError(409, 'ALREADY_OWNER', 'You already own this organization.');
+  const next = await requireMember(deps, organizationId, userId);
+  if (next.role !== 'admin') {
+    throw new QueueError(409, 'OWNER_MUST_BE_ADMIN', 'Make them an admin first, then transfer ownership.');
+  }
+  const updated = { ...organization, ownerId: userId, updatedAt: now() };
+  await deps.organizations.updateOrganization(updated);
+  return updated;
+}
+
+/**
+ * A member (host or admin) leaves the organization on their own. The owner must transfer
+ * ownership first; the last admin can't leave.
+ */
+export async function leaveOrganization(deps: OrganizationDeps, actor: Actor): Promise<void> {
+  if (!actor.organizationId) throw new QueueError(404, 'NO_ORGANIZATION', 'You do not belong to an organization.');
+  const member = await requireMember(deps, actor.organizationId, actor.id);
+  const organization = await requireOrganization(deps, actor.organizationId);
+  if (organization.ownerId === actor.id) {
+    throw new QueueError(409, 'OWNER_MUST_TRANSFER', 'Transfer ownership to another admin before you leave.');
+  }
+  await assertNotLastAdmin(deps, member);
+  const timestamp = now();
+  await deps.organizations.updateMember({ ...member, status: 'revoked', revokedAt: timestamp, updatedAt: timestamp });
+  await deps.queues.removeHostFromQueues(actor.organizationId, actor.id);
+  await deps.users.setRole(actor.id, 'customer');
 }
 
 // ---------------------------------------------------------------------------
@@ -425,5 +475,39 @@ export async function prepareAccountDeletion(deps: OrganizationDeps, userId: str
   for (const entry of await deps.queues.listActiveEntriesForCustomer(userId)) {
     await deps.queues.updateEntry({ ...entry, status: 'left', leftAt: timestamp });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Finding a business by its public code (customers)
+// ---------------------------------------------------------------------------
+
+/**
+ * The business behind an organization code (like "YVYS7W") and its public queues that aren't closed.
+ * Private queues are only reachable through their own link, so they are never listed.
+ */
+export async function findBusinessByCode(deps: OrganizationDeps, rawCode: string) {
+  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const organization = code.length >= 4 ? await deps.organizations.findOrganizationByCode(code) : null;
+  if (!organization || organization.status !== 'active') {
+    throw new QueueError(404, 'BUSINESS_NOT_FOUND', 'No business uses that code. Check it and try again.');
+  }
+  const queues = (await deps.queues.listQueuesForOrganization(organization.id))
+    .filter((queue) => queue.visibility === 'public' && queue.status !== 'closed');
+  const counts = await deps.queues.countActiveEntries(queues.map((queue) => queue.id));
+  return {
+    organization: {
+      name: organization.name,
+      publicCode: organization.publicCode,
+      logo: organization.logo ?? null,
+      customerAccess: customerAccessOf(organization)
+    },
+    queues: queues.map((queue) => ({
+      id: queue.id,
+      name: queue.name,
+      status: queue.status,
+      waitingCount: counts[queue.id]?.waiting ?? 0,
+      averageServiceMinutes: queue.averageServiceMinutes
+    }))
+  };
 }
 
