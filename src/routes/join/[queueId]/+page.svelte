@@ -207,7 +207,7 @@
 
 <section class="mx-auto max-w-md">
   <header class="flex items-center gap-3">
-    {#if view.organization.logo}<img src={view.organization.logo} alt="" class="size-14 rounded-control border border-line bg-white object-cover" />
+    {#if view.organization.logo}<img src={view.organization.logo} alt="" class="h-14 w-auto max-w-48 shrink-0 object-contain" />
     {:else}<span aria-hidden="true" class="grid size-14 place-items-center rounded-control bg-action text-xl font-medium text-white">{view.organization.name.trim()[0]?.toUpperCase()}</span>{/if}
     <div>
       <p class="text-sm text-muted">{view.organization.name}</p>

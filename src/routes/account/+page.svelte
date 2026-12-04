@@ -307,7 +307,8 @@
       <h2 id="business-heading" class="text-lg font-medium">Business</h2>
       {#if data.business.role === 'admin'}
         <div class="mt-5">
-          <ImagePicker id="business-logo" label={`${data.business.name} logo`} image={data.business.logo} fallback={initials(data.business.name)} shape="square" onchange={saveLogo} />
+          <ImagePicker id="business-logo" label={`${data.business.name} logo`} image={data.business.logo} fallback={initials(data.business.name)} shape="logo" onchange={saveLogo} />
+          <p class="mt-2 text-sm text-muted">Square, wide or tall: your logo keeps its shape. A PNG with a transparent background looks best.</p>
         </div>
         <form novalidate class="mt-6 space-y-3" onsubmit={saveBusinessName}>
           <TextField id="business-name" label="Business name" autocomplete="organization" bind:value={businessName} error={businessNameError}
