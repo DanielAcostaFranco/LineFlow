@@ -2,7 +2,19 @@ import type { QueueDailySummary } from './queue-daily-summaries';
 import { businessDate } from '../service-timing';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { customerAccessOf, type OrganizationRepository } from './organization-domain';
+import { customerAccessOf, type OrganizationRecord, type OrganizationRepository } from './organization-domain';
+
+/**
+ * Who may join a queue: the organization-wide modes plus `organization_email`, which needs a
+ * verified account whose email is on one of the queue's `allowedEmailDomains` (e.g. byu.edu).
+ */
+// Listed out (not spread from CUSTOMER_ACCESS_MODES) because the two domain modules import each other.
+export const QUEUE_ACCESS_MODES = ['guest', 'account', 'verified_account', 'organization_email'] as const;
+export type QueueAccess = (typeof QUEUE_ACCESS_MODES)[number];
+
+const EmailDomainSchema = z.string().trim().toLowerCase().transform((value) => value.replace(/^@/, ''))
+  .pipe(z.string().regex(/^(?=.{3,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/, 'Use a domain like example.edu.'));
+const EmailDomainsSchema = z.array(EmailDomainSchema).max(10).transform((domains) => [...new Set(domains)]);
 
 // ---------------------------------------------------------------------------
 // Types
@@ -51,6 +63,10 @@ export interface QueueRecord {
   nextTicketNumber: number;
   admissionClosedOn?: string;
   privateLinkVersion: number;
+  /** Who may join: guests (name + captcha) or account holders. Missing on older queues: the organization's setting applies. */
+  customerAccess?: QueueAccess;
+  /** For `organization_email`: email domains allowed to join, lowercase without "@". */
+  allowedEmailDomains?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -64,6 +80,8 @@ export interface QueueEntry {
   status: EntryStatus;
   joinedAt: string;
   calledAt?: string;
+  /** When the host started serving a called customer (they arrived at the counter). */
+  serviceStartedAt?: string;
   completedAt?: string;
   serviceStartedAt?: string;
   skippedAt?: string;
@@ -86,6 +104,8 @@ export interface QueueRepository {
   createQueue(queue: QueueRecord): Promise<void>;
   getQueue(queueId: string): Promise<QueueRecord | null>;
   updateQueue(queue: QueueRecord): Promise<void>;
+  /** Removes the queue and every entry in it. */
+  deleteQueue(queueId: string): Promise<void>;
   listQueuesForOrganization(organizationId: string): Promise<QueueRecord[]>;
   listQueuesForHost(organizationId: string, userId: string): Promise<QueueRecord[]>;
   listPublicQueues(): Promise<QueueRecord[]>;
@@ -129,7 +149,9 @@ export const CreateQueueInputSchema = z.object({
   serviceSlots: z.number().int().min(1).max(100).default(1),
   averageServiceMinutes: z.number().min(0).max(600).default(5),
   timezone: z.string().min(1).optional(),
-  hostIds: z.array(z.string().min(1)).max(100).default([])
+  hostIds: z.array(z.string().min(1)).max(100).default([]),
+  customerAccess: z.enum(QUEUE_ACCESS_MODES).optional(),
+  allowedEmailDomains: EmailDomainsSchema.optional()
 });
 export type CreateQueueInput = z.input<typeof CreateQueueInputSchema>;
 
@@ -142,8 +164,22 @@ const HostSettingsSchema = z.object({
 /** Settings only an organization admin may change. */
 const AdminSettingsSchema = HostSettingsSchema.extend({
   name: z.string().trim().min(1).max(80).optional(),
-  visibility: z.enum(['public', 'private']).optional()
+  visibility: z.enum(['public', 'private']).optional(),
+  customerAccess: z.enum(QUEUE_ACCESS_MODES).optional(),
+  allowedEmailDomains: EmailDomainsSchema.optional()
 });
+
+function assertDomainsFor(queue: Pick<QueueRecord, 'customerAccess' | 'allowedEmailDomains'>) {
+  if (queue.customerAccess === 'organization_email' && !queue.allowedEmailDomains?.length) {
+    throw new QueueError(400, 'EMAIL_DOMAIN_REQUIRED', 'Add at least one email domain, like example.edu.');
+  }
+}
+
+/** True when `email` is on one of `domains` (subdomains count: cs.byu.edu matches byu.edu). */
+export function emailMatchesDomains(email: string | undefined, domains: string[]): boolean {
+  const domain = email?.trim().toLowerCase().split('@')[1];
+  return !!domain && domains.some((allowed) => domain === allowed || domain.endsWith(`.${allowed}`));
+}
 export type UpdateQueueInput = z.input<typeof AdminSettingsSchema>;
 
 export function parseInput<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
@@ -259,6 +295,11 @@ export function publicEntry(entry: QueueEntry, entries: QueueEntry[]): QueueEntr
 }
 
 /** Fields safe to show anyone who can see the queue. */
+/** The queue's own access setting, or its organization's for queues created before it existed. */
+export function queueAccess(queue: QueueRecord, organization: Pick<OrganizationRecord, 'customerAccess'> | null | undefined): QueueAccess {
+  return queue.customerAccess ?? customerAccessOf(organization);
+}
+
 export function publicQueue(queue: QueueRecord) {
   const { id, organizationId, name, visibility, status, capacity, serviceSlots, averageServiceMinutes, timezone } = queue;
   return { id, organizationId, name, visibility, status, capacity, serviceSlots, averageServiceMinutes, timezone };
@@ -292,9 +333,13 @@ export async function createQueue(deps: Deps, actor: Actor, rawInput: unknown): 
     ticketDay: dayKey(new Date(), timezone),
     nextTicketNumber: 1,
     privateLinkVersion: 1,
+    // Left unset, the queue follows the organization's default.
+    ...(input.customerAccess ? { customerAccess: input.customerAccess } : {}),
+    allowedEmailDomains: input.allowedEmailDomains ?? [],
     createdAt: timestamp,
     updatedAt: timestamp
   };
+  assertDomainsFor(queue);
   await deps.queues.createQueue(queue);
   return queue;
 }
@@ -330,6 +375,13 @@ export async function transitionQueue(deps: Deps, actor: Actor, queueId: string,
   return next;
 }
 
+/** Admin: delete a queue for good, with its whole history. People still in line lose their ticket. */
+export async function deleteQueue(deps: Deps, actor: Actor, queueId: string): Promise<void> {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  assertQueueAdmin(actor, queue);
+  await deps.queues.deleteQueue(queueId);
+}
+
 export async function updateQueue(deps: Deps, actor: Actor, queueId: string, rawChanges: unknown): Promise<QueueRecord> {
   const queue = requireQueue(await deps.queues.getQueue(queueId));
   assertCanHost(actor, queue);
@@ -343,9 +395,10 @@ export async function updateQueue(deps: Deps, actor: Actor, queueId: string, raw
     throw new QueueError(409, 'CAPACITY_TOO_SMALL', `Capacity cannot be below the ${active} people currently in line.`);
   }
   if (changes.serviceSlots !== undefined && changes.serviceSlots < called) {
-    throw new QueueError(409, 'SERVICE_SLOTS_TOO_SMALL', 'Service slots cannot be below the number of called entries.');
+    throw new QueueError(409, 'SERVICE_SLOTS_TOO_SMALL', 'Staff serving can’t be fewer than the people being served right now.');
   }
   const next = { ...queue, ...changes, updatedAt: now() };
+  assertDomainsFor(next);
   await deps.queues.updateQueue(next);
   return next;
 }
@@ -378,20 +431,28 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
       queue,
       called,
       waiting: waiting.map((entry, index) => ({ ...entry, position: index + 1 })),
-      canAdminister: isOrganizationAdmin(actor, queue.organizationId)
+      canAdminister: isOrganizationAdmin(actor, queue.organizationId),
+      timing: serviceTiming(entries, queue.averageServiceMinutes),
+      serverTime: now()
     };
   }
+  // Private queues aren't listed anywhere, but their link works: having the link is the access.
   const mine = entries.find((entry) => entry.customerId === actor.id && isActiveEntry(entry));
   if (queue.visibility === 'private' && !mine && actor.organizationId !== queue.organizationId) {
     throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
   }
   queue.averageServiceMinutes = await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
   const customerAccess = customerAccessOf(await deps.organizations.getOrganization(queue.organizationId));
+  const organization = await deps.organizations.getOrganization(queue.organizationId);
   return {
-    queue: { ...publicQueue(queue), customerAccess },
+    queue: { ...publicQueue(queue), customerAccess: queueAccess(queue, organization), allowedEmailDomains: queue.allowedEmailDomains ?? [] },
+    organization: { name: organization?.name ?? '', logo: organization?.logo ?? null },
     waitingCount: waiting.length,
     calledCount: called.length,
-    myEntry: mine ? publicEntry(mine, entries) : null
+    /** Minutes per customer: measured from recent services, or the queue's estimate. */
+    minutesPerCustomer: serviceTiming(entries, queue.averageServiceMinutes).averageMinutes,
+    myEntry: mine ? publicEntry(mine, entries) : null,
+    serverTime: now()
   };
 }
 
@@ -402,22 +463,26 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
 const GuestJoinSchema = z.object({ name: z.string().trim().min(1).max(60) });
 
 /**
- * Who may join depends on the organization's `customerAccess` setting. Guests must send
+ * Who may join depends on the queue's `customerAccess` setting. Guests must send
  * `{ name }`; the route checks their captcha before calling this.
  */
 export async function joinQueue(
   deps: Deps, actor: Actor, queueId: string, rawInput: unknown = {}
 ): Promise<{ entry: QueueEntry; position: number }> {
   const queue = requireQueue(await deps.queues.getQueue(queueId));
-  const access = customerAccessOf(await deps.organizations.getOrganization(queue.organizationId));
+  const access = queueAccess(queue, await deps.organizations.getOrganization(queue.organizationId));
   let customerName = actor.name ?? actor.id;
   if (actor.isGuest) {
     if (access !== 'guest') throw new QueueError(401, 'ACCOUNT_REQUIRED', 'Log in or create an account to join this queue.');
     customerName = parseInput(GuestJoinSchema, rawInput).name;
-  } else if (access === 'verified_account' && !actor.verifiedEmail) {
+  } else if ((access === 'verified_account' || access === 'organization_email') && !actor.verifiedEmail) {
     throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to join this queue. Check your inbox for the link.');
   }
   if (queue.admissionClosedOn === businessDate(Date.now(), queue.timezone)) throw new QueueError(409, 'ADMISSION_CLOSED', 'Admission is closed for today.');
+  if (access === 'organization_email' && !emailMatchesDomains(actor.email, queue.allowedEmailDomains ?? [])) {
+    const list = (queue.allowedEmailDomains ?? []).map((domain) => `@${domain}`).join(' or ');
+    throw new QueueError(403, 'EMAIL_DOMAIN_NOT_ALLOWED', `This line is only for people with an ${list} email.`);
+  }
   if (queue.status !== 'open') throw new QueueError(409, 'QUEUE_NOT_OPEN', 'This queue is not accepting customers right now.');
   if (await deps.queues.findActiveEntry(queueId, actor.id)) {
     throw new QueueError(409, 'ALREADY_JOINED', 'You already have an active ticket in this queue.');
@@ -469,7 +534,7 @@ export async function advanceNext(deps: Deps, actor: Actor, queueId: string): Pr
   if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'This queue is closed.');
   const entries = await deps.queues.listEntries(queueId);
   if (entries.filter((entry) => entry.status === 'called').length >= queue.serviceSlots) {
-    throw new QueueError(409, 'SERVICE_SLOTS_FULL', 'Complete or remove a called customer first, or add a service slot.');
+    throw new QueueError(409, 'SERVICE_SLOTS_FULL', 'All staff are busy. Complete or remove someone first, or add staff.');
   }
   const next = entries.filter((entry) => entry.status === 'waiting').sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))[0];
   if (!next) throw new QueueError(409, 'QUEUE_EMPTY', 'There are no waiting customers.');
@@ -487,6 +552,44 @@ export async function startService(deps: Deps, actor: Actor, entryId: string): P
   const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
   await deps.queues.updateEntry(updated);
   return requireEntry(await deps.queues.getEntry(entryId));
+// ---------------------------------------------------------------------------
+// Service timing (server-authoritative)
+// ---------------------------------------------------------------------------
+
+export const TIMING_SAMPLE_WINDOW = 20;
+export const TIMING_MIN_SAMPLES = 5;
+
+/**
+ * Average minutes per customer from the latest completed services (service start, or the
+ * call when serving was never started, to completion). Until there are enough samples it
+ * falls back to the queue's configured estimate.
+ */
+export function serviceTiming(entries: QueueEntry[], initialMinutes: number) {
+  const samples = entries
+    .filter((entry) => entry.status === 'completed' && entry.completedAt && (entry.serviceStartedAt ?? entry.calledAt))
+    .map((entry) => ({
+      startedAt: Date.parse(entry.serviceStartedAt ?? entry.calledAt!),
+      endedAt: Date.parse(entry.completedAt!)
+    }))
+    .filter((sample) => Number.isFinite(sample.startedAt) && sample.endedAt > sample.startedAt)
+    .sort((a, b) => a.endedAt - b.endedAt)
+    .slice(-TIMING_SAMPLE_WINDOW);
+  const measured = samples.length >= TIMING_MIN_SAMPLES;
+  const averageMinutes = measured
+    ? samples.reduce((sum, sample) => sum + (sample.endedAt - sample.startedAt) / 60_000, 0) / samples.length
+    : initialMinutes;
+  return { averageMinutes, measured, sampleCount: samples.length, completedCount: entries.filter((e) => e.status === 'completed').length };
+}
+
+/** The called customer arrived: start their service timer. Idempotent. */
+export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
+  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Call this customer before serving them.');
+  if (entry.serviceStartedAt) return entry;
+  const updated: QueueEntry = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
+  await deps.queues.updateEntry(updated);
+  return updated;
 }
 
 /** Marks a called customer as served. */

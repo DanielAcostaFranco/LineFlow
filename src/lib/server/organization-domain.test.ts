@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptInvitation, addMember, changeMemberRole, createInvitation, createOrganization, getMyOrganization,
-  previewInvitation, removeMember, revokeInvitation
+  leaveOrganization, previewInvitation, removeMember, revokeInvitation, transferOwnership
 } from './organization-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
@@ -25,7 +25,7 @@ describe('organizations', () => {
     expect(world.users.get('ana')?.role).toBe('admin');
     const overview = await getMyOrganization(world.deps, me);
     expect(overview.organization).toMatchObject({ name: 'Student Services', ownerId: 'ana' });
-    expect(overview.organization.publicCode).toMatch(/^[A-Z2-9]{6}$/);
+    expect(overview.organization.publicCode).toMatch(/^[ACDEFGHJKLMNPQRTUVWXY34679]{6}$/);
   });
 
   it('allows only one organization per person', async () => {
@@ -73,6 +73,36 @@ describe('members', () => {
     await removeMember(world.deps, await actor('ana'), 'hal');
     expect(await actor('hal')).toMatchObject({ role: 'customer', organizationId: null });
     expect(world.users.get('hal')?.role).toBe('customer');
+  });
+});
+
+describe('ownership', () => {
+  beforeEach(async () => {
+    await addMember(world.deps, await actor('ana'), { email: 'hal@example.com', role: 'admin' });
+    await addMember(world.deps, await actor('ana'), { email: 'bo@example.com' });
+  });
+
+  it('lets the owner hand the organization to another admin, then leave', async () => {
+    const organization = await transferOwnership(world.deps, await actor('ana'), { userId: 'hal' });
+    expect(organization.ownerId).toBe('hal');
+    expect(await actor('ana')).toMatchObject({ role: 'admin' });
+    await leaveOrganization(world.deps, await actor('ana'));
+    expect(await actor('ana')).toMatchObject({ role: 'customer', organizationId: null });
+    expect(world.users.get('ana')?.role).toBe('customer');
+  });
+
+  it('only transfers from the owner to an admin', async () => {
+    await expectError(transferOwnership(world.deps, await actor('hal'), { userId: 'hal' }), 403, 'OWNER_ONLY');
+    await expectError(transferOwnership(world.deps, await actor('ana'), { userId: 'bo' }), 409, 'OWNER_MUST_BE_ADMIN');
+    await expectError(transferOwnership(world.deps, await actor('ana'), { userId: 'ana' }), 409, 'ALREADY_OWNER');
+    await expectError(transferOwnership(world.deps, await actor('ana'), { userId: 'zed' }), 404, 'MEMBER_NOT_FOUND');
+  });
+
+  it('makes the owner transfer before leaving, and lets hosts leave', async () => {
+    await expectError(leaveOrganization(world.deps, await actor('ana')), 409, 'OWNER_MUST_TRANSFER');
+    await leaveOrganization(world.deps, await actor('bo'));
+    expect(await actor('bo')).toMatchObject({ role: 'customer', organizationId: null });
+    await expectError(leaveOrganization(world.deps, await actor('zed')), 404, 'NO_ORGANIZATION');
   });
 });
 

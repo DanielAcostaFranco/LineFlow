@@ -87,7 +87,7 @@ knows whether to show the guest form or ask the customer to log in.
 - Stopped: nobody new can join; people already in line keep their place; hosts can still call them.
 - Closed: every active ticket is closed with `closedReason: "queue_closed"`.
 
-Entry statuses: `waiting` → `called` → `completed`, or removed as `no_show` / `skipped`; also `left` (customer) and `closed`.
+Entry statuses: `waiting` → `called` (→ service started) → `completed`, or removed as `no_show` / `skipped`; also `left` (customer) and `closed`.
 
 ## Endpoints
 
@@ -112,7 +112,7 @@ Entry statuses: `waiting` → `called` → `completed`, or removed as `no_show` 
 |---|---|---|---|
 | GET    | `/api/queues` | all, **guest** | Admin: all org queues. Host: assigned queues. Everyone else: public non-closed queues. Each includes `waitingCount`, `calledCount` |
 | POST   | `/api/queues` | admin | `{ name, capacity, visibility?, serviceSlots?, averageServiceMinutes?, timezone?, hostIds? }` |
-| GET    | `/api/queues/:id` | all, **guest** | Staff: `{ queue, called, waiting[ position ], canAdminister }`. Others: `{ queue (with customerAccess), waitingCount, calledCount, myEntry }` |
+| GET    | `/api/queues/:id` | all, **guest** | Staff: `{ queue, called, waiting[ position ], canAdminister, timing, serverTime }`. `timing` = average minutes per customer from the latest 20 completed services (needs 5; until then the queue's estimate). Others: `{ queue (with customerAccess), waitingCount, calledCount, myEntry }` |
 | PATCH  | `/api/queues/:id` | host, admin | Host: `{ capacity?, serviceSlots?, averageServiceMinutes? }`. Admin can also send `{ name?, visibility? }` |
 | PUT    | `/api/queues/:id/hosts` | admin | `{ hostIds: string[] }` (replaces the list; must be org members) |
 | POST   | `/api/queues/:id/open` | host, admin | Start |
@@ -126,6 +126,7 @@ Entry statuses: `waiting` → `called` → `completed`, or removed as `no_show` 
 |---|---|---|---|
 | GET    | `/api/entries/:id` | owner (incl. **guest**), or staff of the queue | Includes live `position` |
 | DELETE | `/api/entries/:id` | owner (incl. **guest**) | Leave the queue |
+| POST   | `/api/entries/:id/serve` | host, admin | Called customer arrived: starts the service timer (`serviceStartedAt`) |
 | POST   | `/api/entries/:id/complete` | host, admin | Called → completed |
 | POST   | `/api/entries/:id/remove` | host, admin | `{ reason: 'no_show' \| 'skipped' }`, works on waiting or called |
 | POST   | `/api/entries/:id/skip` | host, admin | Shortcut for `remove` with `skipped` |
@@ -140,3 +141,24 @@ Entry statuses: `waiting` → `called` → `completed`, or removed as `no_show` 
 - `npm test`: domain tests use in-memory repositories (`src/lib/server/testing/memory-stores.ts`).
 - Real MongoDB (uses a throwaway database and cleans it up):
   `MONGODB_TEST_URI="mongodb+srv://..." npx vitest run src/lib/server/mongo-stores.integration.test.ts`
+
+## Screens connected to the API
+
+- `/admin` (Malcolm, #14): team, roles, invitations, queues and host assignment. Each queue links to "Run queue".
+- `/host/dashboard`: the host's assigned queues (admins see all), refreshed every 10 s.
+- `/host/queues/:id`: call next, start serving (timer), complete, no-show / skip (called or waiting), start / pause,
+  close (admins), capacity / slots / estimate, and the measured average. Refreshes every 5 s.
+- Not stored yet: a business closing time / daily cutoff (the /demo host screen shows that idea with sample data).
+
+## How customers get to a queue
+
+- **QR / link:** every queue has `/join/:queueId`. The host screen shows the QR, the link (Copy / Share) and a
+  printable sign (`/host/queues/:id/print`) with the QR and the business code.
+- **Business code:** `/join?code=YVY57W` (or typing it at `/join`) lists the business's open **public** queues.
+  `GET /api/organizations/by-code/:code` (no login). Codes skip look-alike characters (0/O, 1/I, 5/S, 2/Z, 8/B).
+- **Private queues** are never listed; their link is the access.
+- `/join/:queueId` shows waiting count and estimated wait, then joins as a guest (name + captcha) or signed-in
+  customer per `customerAccess`. After joining it becomes a live ticket (position, people ahead, estimated wait,
+  "It's your turn", Leave) that refreshes every 5 s, and shows how it ended (served, no-show, skipped, left, closed).
+- The public queue view (`GET /api/queues/:id`) now includes `organization { name, logo }`, `minutesPerCustomer`
+  and `serverTime`.

@@ -4,6 +4,7 @@
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import Button from '#lib/components/Button.svelte';
+  import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
   import FormAlert from '#lib/components/FormAlert.svelte';
   import ImagePicker from '#lib/components/ImagePicker.svelte';
   import PasswordRules from '#lib/components/PasswordRules.svelte';
@@ -135,6 +136,45 @@
     }
   }
 
+  // ---- Leave the business ----
+  let leaveDialog = $state<ConfirmDialog>();
+  let leaveMessage = $state('');
+
+  async function leaveBusiness() {
+    leaveMessage = '';
+    try {
+      const response = await fetch('/api/organization/leave', { method: 'POST' });
+      if (!response.ok) {
+        leaveMessage = await apiErrorMessage(response, 'We couldn’t remove you from this business. Please try again.');
+        return;
+      }
+      await goto(resolve('/home'), { invalidateAll: true });
+    } catch {
+      leaveMessage = networkErrorMessage();
+    }
+  }
+
+  // ---- Log out ----
+  let loggingOut = $state(false);
+  let logoutMessage = $state('');
+
+  async function logOut() {
+    loggingOut = true;
+    logoutMessage = '';
+    try {
+      const { error } = await authClient.signOut();
+      if (error) {
+        logoutMessage = 'Unable to log out. Please try again.';
+        return;
+      }
+      await goto(resolve('/'), { invalidateAll: true });
+    } catch {
+      logoutMessage = networkErrorMessage();
+    } finally {
+      loggingOut = false;
+    }
+  }
+
   // ---- Delete ----
   let deleteDialog = $state<HTMLDialogElement>();
   let deletePassword = $state('');
@@ -173,6 +213,12 @@
 
 <svelte:head><title>Settings | LineFlow</title></svelte:head>
 
+{#if data.business && !data.business.isOwner}
+  <ConfirmDialog bind:this={leaveDialog} title={`Leave ${data.business.name}?`}
+    message="You’ll lose access to its queues. An admin can add you back later."
+    confirmLabel="Leave" onconfirm={leaveBusiness} />
+{/if}
+
 <div class="mx-auto max-w-2xl space-y-6">
   <h1 class="text-3xl font-medium tracking-tight">Settings</h1>
   <FormAlert message={oauthError} />
@@ -198,8 +244,23 @@
   {#if data.business}
     <section class={section} aria-labelledby="business-heading">
       <h2 id="business-heading" class="text-lg font-medium">Business</h2>
-      <div class="mt-5">
-        <ImagePicker id="business-logo" label={`${data.business.name} logo`} image={data.business.logo} fallback={initials(data.business.name)} shape="square" onchange={saveLogo} />
+      {#if data.business.role === 'admin'}
+        <div class="mt-5">
+          <ImagePicker id="business-logo" label={`${data.business.name} logo`} image={data.business.logo} fallback={initials(data.business.name)} shape="square" onchange={saveLogo} />
+        </div>
+      {:else}
+        <p class="mt-1 text-sm text-muted">You’re a host at {data.business.name}.</p>
+      {/if}
+      <div class="mt-6 border-t border-line pt-5">
+        <h3 class="font-medium">Leave {data.business.name}</h3>
+        {#if data.business.isOwner}
+          <p class="mt-1 text-sm text-muted">You own this business. Make another admin the owner from the Team page, then you can leave.</p>
+          <a href={resolve('/admin')} class="mt-3 inline-flex min-h-11 items-center text-sm underline underline-offset-4">Go to Team</a>
+        {:else}
+          <p class="mt-1 text-sm text-muted">You’ll lose access to its queues. Your account stays.</p>
+          <FormAlert message={leaveMessage} />
+          <div class="mt-3"><Button variant="secondary" onclick={() => leaveDialog?.open()}>Leave business</Button></div>
+        {/if}
       </div>
     </section>
   {/if}
@@ -245,6 +306,13 @@
       {/if}
     </section>
   {/if}
+
+  <section class={section} aria-labelledby="logout-heading">
+    <h2 id="logout-heading" class="text-lg font-medium">Log out</h2>
+    <p class="mt-2 text-sm text-muted">Signed in as {data.profile.email}.</p>
+    <div class="mt-4"><Button variant="secondary" onclick={logOut} loading={loggingOut} loadingLabel="Logging out…">Log out</Button></div>
+    <div class="mt-3"><FormAlert message={logoutMessage} /></div>
+  </section>
 
   <section class="rounded-control border border-red-200 bg-white p-6" aria-labelledby="delete-heading">
     <h2 id="delete-heading" class="text-lg font-medium">Delete account</h2>
