@@ -303,6 +303,8 @@
             </li>
           {/each}
         </ul>
+        <a href={resolve('/host/queues/[id]/ratings', { id: queue.id })} class="mt-1 inline-flex min-h-11 items-center text-sm underline underline-offset-4">
+          See all ratings{detail.ratings.count > detail.ratings.recent.length ? ` (${detail.ratings.count})` : ''}</a>
       {:else}
         <p class="mt-2 text-sm text-muted">After you complete a service, the customer can rate it from 1 to 5 stars. Ratings show up here.</p>
       {/if}

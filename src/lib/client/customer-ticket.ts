@@ -19,6 +19,8 @@ export interface CustomerEntry {
   status: 'waiting' | 'called' | 'completed' | 'skipped' | 'no_show' | 'left' | 'closed';
   position: number | null;
   customerName: string;
+  /** Set when staff press "Start serving": the customer is at the counter. */
+  serviceStartedAt?: string;
 }
 
 /** Rough wait: people ahead × minutes each, shared across the counters serving at once. */
