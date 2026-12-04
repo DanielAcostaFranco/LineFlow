@@ -40,6 +40,8 @@
   let here = $derived(page.url.pathname);
   let wait = $derived(ticket ? estimatedWaitMinutes(ticket.position, view.minutesPerCustomer, queue.serviceSlots) : 0);
   let called = $derived(ticket?.status === 'called' && !finalStatus);
+  // Staff pressed "Start serving": they're at the counter now, no need to keep calling them.
+  let beingServed = $derived(called && !!ticket?.serviceStartedAt);
   let isNext = $derived(ticket?.status === 'waiting' && ticket.position === 1 && !finalStatus);
   let following = $derived(!!ticket && !finalStatus);
 
@@ -68,7 +70,7 @@
       stopRepeating();
       let left = 2;
       repeat = setInterval(() => {
-        if (!called || left-- <= 0) return stopRepeating();
+        if (!called || beingServed || left-- <= 0) return stopRepeating();
         void alertTurn('called', { queueName: queue.name, ticketCode: entry.ticketCode, url: here });
       }, 8000);
     }
@@ -203,7 +205,7 @@
   function joinAgain() { ticket = null; finalStatus = null; rated = false; stars = 0; comment = ''; captchaToken = ''; message = ''; }
 </script>
 
-<svelte:head><title>{called ? '🔔 It’s your turn' : isNext ? 'You’re next' : queue.name} | {view.organization.name || 'LineFlow'}</title></svelte:head>
+<svelte:head><title>{beingServed ? 'You’re being served' : called ? '🔔 It’s your turn' : isNext ? 'You’re next' : queue.name} | {view.organization.name || 'LineFlow'}</title></svelte:head>
 
 <section class="mx-auto max-w-md">
   <header class="flex items-center gap-3">
@@ -260,9 +262,12 @@
     {/if}
   {:else if ticket}
     <!-- Live ticket -->
-    <div class={['mt-6 rounded-control p-6 text-center', called ? 'border-2 border-action bg-action text-white' : isNext ? 'border-2 border-action bg-sage' : 'border border-line bg-white']} aria-live="polite">
-      <p class={['text-sm', called ? 'text-white/80' : 'text-muted']}>Ticket <strong class={['tabular-nums', called ? 'text-white' : 'text-ink']}>{ticket.ticketCode}</strong></p>
-      {#if called}
+    <div class={['mt-6 rounded-control p-6 text-center', beingServed ? 'border-2 border-action bg-sage' : called ? 'border-2 border-action bg-action text-white' : isNext ? 'border-2 border-action bg-sage' : 'border border-line bg-white']} aria-live="polite">
+      <p class={['text-sm', called && !beingServed ? 'text-white/80' : 'text-muted']}>Ticket <strong class={['tabular-nums', called && !beingServed ? 'text-white' : 'text-ink']}>{ticket.ticketCode}</strong></p>
+      {#if beingServed}
+        <h2 class="mt-3 text-4xl font-medium">You’re being served</h2>
+        <p class="mt-2 text-muted">Thanks for your patience. This page will update when you’re all set.</p>
+      {:else if called}
         <h2 class="mt-3 text-4xl font-medium">It’s your turn</h2>
         <p class="mt-2 text-white/80">Head to the counter now.</p>
       {:else}
