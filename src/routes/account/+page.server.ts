@@ -12,10 +12,17 @@ export const load = (async ({ locals, request }) => {
 	const accounts = await auth.api.listUserAccounts({ headers: request.headers }).catch(() => []);
 	const providers = accounts.map((account) => account.providerId);
 
-	let business: { name: string; logo: string | null; isOwner: boolean } | null = null;
-	if (locals.membership?.role === 'admin') {
+	let business: { name: string; logo: string | null; isOwner: boolean; role: 'admin' | 'host' } | null = null;
+	if (locals.membership) {
 		const organization = await deps.organizations.getOrganization(locals.membership.organizationId);
-		if (organization) business = { name: organization.name, logo: organization.logo ?? null, isOwner: organization.ownerId === user.id };
+		if (organization) {
+			business = {
+				name: organization.name,
+				logo: organization.logo ?? null,
+				isOwner: organization.ownerId === user.id,
+				role: locals.membership.role
+			};
+		}
 	}
 
 	return {

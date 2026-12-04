@@ -8,7 +8,7 @@ Branch: `feature/host-service-timing-simple-cutoff`.
 - Start admits customers, Pause suspends new joins, Close ends admission for the day.
 - Pause, manual close and automatic cutoff preserve everyone already in line and at the counter.
 - Call next reserves an available slot. Start serving records the timestamp only when the customer arrives. Complete records the end; skipped entries never count toward the average.
-- Use the latest 20 completed service durations from the same queue. Until five valid samples exist, display the admin-provided initial estimate. Round only for display.
+- Use the latest 20 completed service durations from the same queue. Until three valid samples exist, display the admin-provided initial estimate. Round only for display.
 - Freeze daily cutoff when the queue starts: business closing timestamp minus that starting average. A pause/resume or a changed average never moves today's cutoff. Starting the next business day uses the latest average.
 - Stop joins at the exact cutoff. Existing services may continue past business closing. No workload-aware admission calculation is implemented.
 

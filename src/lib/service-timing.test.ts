@@ -6,9 +6,9 @@ const morning = Date.parse('2026-12-02T17:00:00Z'); // 10am Boise
 const state = (): HostTiming => ({ waiting: [{ number: 'A1', name: 'Alex' }, { number: 'A2', name: 'Sam' }], active: [], samples: [], status: 'closed', initialMinutes: 20, timeZone: 'America/Boise', closingTime: '17:00', slots: 2, capacity: 25, day: null, closedForDay: null });
 const sample = (minutes: number, i = 0) => ({ ticket: String(i), startedAt: i * 3600000, endedAt: i * 3600000 + minutes * 60000 });
 describe('automatic service average', () => {
-  it('uses initial estimate until five valid samples exist', () => {
+  it('uses initial estimate until three valid samples exist', () => {
     expect(serviceAverage([sample(2), sample(3)], 20)).toEqual({ minutes: 20, count: 2, measured: false });
-    expect(serviceAverage([10, 15, 20, 25, 30].map(sample), 20)).toEqual({ minutes: 20, count: 5, measured: true });
+    expect(serviceAverage([10, 15, 20].map(sample), 20)).toEqual({ minutes: 15, count: 3, measured: true });
   });
   it('uses only the latest 20 valid completed samples', () => {
     expect(serviceAverage([sample(100), ...Array.from({length:20}, (_, i) => sample(10, i + 1))], 20).minutes).toBe(10);
@@ -37,12 +37,13 @@ describe('simple cutoff', () => {
   it('does not move cutoff when average changes or queue is paused/resumed', () => {
     let open = applyHostAction(state(), {type:'open'}, morning);
     const cutoff = open.day!.cutoffAt;
-    open.samples = Array.from({length:5}, (_, i) => sample(5, i));
+    open.samples = Array.from({length:3}, (_, i) => sample(5, i));
     open = applyHostAction(open, {type:'paused'}, morning + 1000);
     open = applyHostAction(open, {type:'open'}, morning + 2000);
     expect(open.day!.cutoffAt).toBe(cutoff);
     const nextDay = applyHostAction(open, {type:'open'}, morning + 86400000);
     expect(nextDay.day!.averageMinutes).toBe(5);
+    expect(nextDay.day!.cutoffAt).toBe(nextDay.day!.closesAt - 5 * 60000);
   });
   it('manual close prevents same-day reopening but permits serving existing tickets', () => {
     const closed = applyHostAction(state(), {type:'closed'}, morning);

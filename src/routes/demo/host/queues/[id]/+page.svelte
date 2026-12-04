@@ -9,7 +9,7 @@
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import { fetchQueueDetail, changeHostQueue, refreshHostDetail, hostSession, type QueueDetail } from '#lib/mock-host.svelte.ts';
   import type { HostAction } from '#lib/mock-host-timing.ts';
-  import { businessDate, elapsedLabel, freezeCutoff, serviceAverage } from '#lib/service-timing.ts';
+  import { MIN_SAMPLES, businessDate, elapsedLabel, freezeCutoff, serviceAverage } from '#lib/service-timing.ts';
 
   let detail = $state<QueueDetail | null>(null);
   let loading = $state(true);
@@ -131,7 +131,7 @@
         <section class="rounded-control border border-line bg-white p-5" aria-labelledby="average-heading">
           <h2 id="average-heading" class="font-medium">{average.measured ? 'Measured average' : 'Initial estimate'}</h2>
           <p class="mt-3 text-3xl font-medium tabular-nums">{average.minutes.toFixed(1)} <span class="text-base text-muted">min / customer</span></p>
-          <p class="mt-2 text-sm text-muted">{average.count} completed services{average.measured ? ' · latest 20' : ' · 5 needed for a measured average'}.</p>
+          <p class="mt-2 text-sm text-muted">{average.count} completed services{average.measured ? ' · latest 20' : ` · ${MIN_SAMPLES} needed for a measured average`}.</p>
           <p class="mt-2 text-sm text-muted">{average.measured ? 'Calculated from service start and completion.' : 'Starting estimate configured by your admin.'}</p>
         </section>
         <section class="rounded-control border border-line bg-sage p-5" aria-labelledby="cutoff-heading">
