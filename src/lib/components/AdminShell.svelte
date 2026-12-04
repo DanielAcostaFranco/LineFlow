@@ -5,7 +5,8 @@
   const links = [
     { href: '#overview', label: 'Overview' },
     { href: '#team', label: 'Team' },
-    { href: '#queues', label: 'Queues' }
+    { href: '#queues', label: 'Queues' },
+    { href: '#ratings', label: 'Ratings' }
   ];
 </script>
 

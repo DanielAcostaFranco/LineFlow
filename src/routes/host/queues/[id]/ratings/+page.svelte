@@ -6,9 +6,10 @@
   let s = $derived(data.summary);
 
   /** Link to this page with some filters changed (page resets unless given). */
-  function link(change: { stars?: number | null; comments?: boolean; page?: number }) {
+  function link(change: { range?: string; stars?: number | null; comments?: boolean; page?: number }) {
     const next = new URLSearchParams(page.url.search);
     const set = (key: string, value: string | null) => (value ? next.set(key, value) : next.delete(key));
+    if ('range' in change) set('range', change.range === 'all' ? null : (change.range ?? null));
     if ('stars' in change) set('stars', change.stars ? String(change.stars) : null);
     if ('comments' in change) set('comments', change.comments ? '1' : null);
     set('page', change.page && change.page > 1 ? String(change.page) : null);
@@ -18,6 +19,8 @@
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const chip = 'inline-flex min-h-11 items-center rounded-control border px-3 text-sm';
+  const ranges = [['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['all', 'All time']] as const;
+  let rangeLabel = $derived(ranges.find(([value]) => value === data.filters.range)?.[1] ?? 'All time');
 </script>
 
 <svelte:head><title>Ratings · {data.queue.name} | LineFlow</title></svelte:head>
@@ -26,14 +29,24 @@
 <h1 class="mt-2 text-3xl font-medium tracking-tight">Customer ratings</h1>
 <p class="mt-1 text-muted">{data.queue.name}</p>
 
+<nav aria-label="Period" class="mt-5 inline-flex flex-wrap rounded-control border border-line bg-white p-1">
+  {#each ranges as [value, label] (value)}
+    <a href={link({ range: value })} aria-current={data.filters.range === value ? 'true' : undefined}
+      class={['inline-flex min-h-10 items-center rounded-control px-3 text-sm', data.filters.range === value ? 'bg-action text-white' : 'text-muted hover:bg-sage hover:text-ink']}>{label}</a>
+  {/each}
+</nav>
+
 {#if s.count === 0}
-  <p class="mt-8 rounded-control border border-line bg-white p-5 text-muted">No ratings yet. After you complete a service, the customer can rate it from 1 to 5 stars.</p>
+  <p class="mt-6 rounded-control border border-line bg-white p-5 text-muted">
+    {data.filters.range === 'all' ? 'No ratings yet. After you complete a service, the customer can rate it from 1 to 5 stars.' : `No ratings in this period (${rangeLabel.toLowerCase()}).`}
+  </p>
 {:else}
   <div class="mt-6 grid gap-6 md:grid-cols-[16rem_minmax(0,1fr)] md:items-start">
     <section aria-labelledby="overview-heading" class="rounded-control border border-line bg-white p-5">
       <h2 id="overview-heading" class="sr-only">Overview</h2>
       <p class="text-4xl font-medium tabular-nums">{s.average}<span class="text-action" aria-hidden="true"> ★</span></p>
       <p class="text-sm text-muted">out of 5 · {s.count} {s.count === 1 ? 'rating' : 'ratings'}</p>
+      <p class="text-xs text-muted">{rangeLabel}</p>
       <ul class="mt-4 space-y-1.5 text-sm">
         {#each [5, 4, 3, 2, 1] as stars (stars)}
           {@const n = s.byStars[stars - 1]}

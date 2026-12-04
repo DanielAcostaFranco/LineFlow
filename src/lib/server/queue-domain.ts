@@ -558,20 +558,31 @@ export function ratingSummary(entries: QueueEntry[]): RatingSummary {
 }
 
 export const RATINGS_PAGE_SIZE = 20;
+export const RATING_RANGES = ['today', '7d', '30d', 'all'] as const;
+export type RatingRange = (typeof RATING_RANGES)[number];
+
+/** Whether a rating falls in the range; "today" is the queue's business day in its timezone. */
+function ratedIn(ratedAt: string, range: RatingRange, timezone: string, nowMs = Date.now()) {
+  if (range === 'all') return true;
+  if (range === 'today') return businessDate(Date.parse(ratedAt), timezone) === businessDate(nowMs, timezone);
+  const days = range === '7d' ? 7 : 30;
+  return Date.parse(ratedAt) >= nowMs - days * 24 * 60 * 60 * 1000;
+}
 
 const RatingsQuerySchema = z.object({
+  range: z.enum(RATING_RANGES).default('all'),
   stars: z.coerce.number().int().min(1).max(5).optional(),
   withComments: z.boolean().default(false),
   page: z.coerce.number().int().min(1).default(1)
 });
 
-/** Staff: every rating of one queue, newest first, filtered by stars and/or comments, 20 per page. */
+/** Staff: ratings of one queue, newest first, by date range, stars and/or comments, 20 per page. */
 export async function listRatings(deps: Deps, actor: Actor, queueId: string, rawQuery: unknown) {
   const queue = requireQueue(await deps.queues.getQueue(queueId));
   if (!canHostQueue(actor, queue)) throw new QueueError(403, 'FORBIDDEN', 'You are not assigned to this queue.');
   const query = parseInput(RatingsQuerySchema, rawQuery);
   const all = (await deps.queues.listEntries(queueId))
-    .filter((e) => e.rating)
+    .filter((e) => e.rating && ratedIn(e.rating.ratedAt, query.range, queue.timezone))
     .sort((a, b) => b.rating!.ratedAt.localeCompare(a.rating!.ratedAt));
   const byStars = [1, 2, 3, 4, 5].map((stars) => all.filter((e) => e.rating!.stars === stars).length);
   const matching = all.filter((e) => (!query.stars || e.rating!.stars === query.stars) && (!query.withComments || e.rating!.comment));
@@ -580,7 +591,7 @@ export async function listRatings(deps: Deps, actor: Actor, queueId: string, raw
   return {
     queue: { id: queue.id, name: queue.name },
     summary: { ...ratingSummary(all), byStars },
-    filters: { stars: query.stars ?? null, withComments: query.withComments },
+    filters: { range: query.range, stars: query.stars ?? null, withComments: query.withComments },
     matchingCount: matching.length,
     page,
     totalPages,
@@ -589,6 +600,21 @@ export async function listRatings(deps: Deps, actor: Actor, queueId: string, raw
       ...e.rating!
     }))
   };
+}
+
+/** Admin: every queue's ratings side by side (last 7 days and all time), to compare services. */
+export async function organizationRatings(deps: Deps, actor: Actor) {
+  const organizationId = actor.organizationId;
+  if (!organizationId || !isOrganizationAdmin(actor, organizationId)) throw new QueueError(403, 'FORBIDDEN', 'Only admins can see every queue’s ratings.');
+  const queues = await deps.queues.listQueuesForOrganization(organizationId);
+  const rows = await Promise.all(queues.map(async (queue) => {
+    const rated = (await deps.queues.listEntries(queue.id)).filter((e) => e.rating);
+    const recent = rated.filter((e) => ratedIn(e.rating!.ratedAt, '7d', queue.timezone));
+    const { average, count } = ratingSummary(rated);
+    const week = ratingSummary(recent);
+    return { id: queue.id, name: queue.name, status: queue.status, average, count, weekAverage: week.average, weekCount: week.count };
+  }));
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** A customer can read their own ticket; staff of the queue can read any ticket in it. */
