@@ -16,7 +16,7 @@ export const load: PageServerLoad = async (event) => {
 			detail = await getQueueDetail(deps, { ...actor, role: 'customer', organizationId: null }, event.params.queueId);
 		}
 		if ('called' in detail) error(500, 'Unexpected staff view.');
-		return { detail };
+		return { detail, brand: { color: detail.organization.brandColor } };
 	} catch (e) {
 		if (e instanceof QueueError) error(e.status, e.status === 404 ? 'This line doesn’t exist. Check the link or code.' : e.message);
 		throw e;

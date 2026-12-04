@@ -3,6 +3,7 @@
   // changes go through the /api/organization and /api/queues endpoints, then the page reloads its data.
   import AdminShell from '#lib/components/AdminShell.svelte';
   import QueuesSection from '#lib/components/admin/QueuesSection.svelte';
+  import RatingsSection from '#lib/components/admin/RatingsSection.svelte';
   import TeamSection from '#lib/components/admin/TeamSection.svelte';
   import type { AdminInvitation, AdminMember, AdminQueue } from '#lib/client/admin-api.ts';
 
@@ -43,4 +44,5 @@
 
   <TeamSection {members} {invitations} organizationName={data.organization.name} myId={data.staff.id} {canWrite} />
   <QueuesSection {queues} {members} {canWrite} />
+  <RatingsSection ratings={data.ratings} />
 </AdminShell>

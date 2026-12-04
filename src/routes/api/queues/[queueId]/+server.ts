@@ -6,9 +6,13 @@ import { deps } from '#lib/server/queue-repository.ts';
 /**
  * Staff: queue with called/waiting lists. Everyone else (including guests and signed-out
  * visitors): summary with `customerAccess` (how to join) and `myEntry`.
+ * `?view=customer` always returns the customer summary (staff testing their own join link).
  */
-export const GET = endpoint(async (event) =>
-  json(await getQueueDetail(deps, await actorOrGuest(event, { allowAnonymous: true }), param(event, 'queueId'))));
+export const GET = endpoint(async (event) => {
+  const actor = await actorOrGuest(event, { allowAnonymous: true });
+  const asCustomer = event.url.searchParams.get('view') === 'customer';
+  return json(await getQueueDetail(deps, asCustomer ? { ...actor, role: 'customer', organizationId: null } : actor, param(event, 'queueId')));
+});
 
 /**
  * Host: { capacity?, serviceSlots?, averageServiceMinutes? }. Admin may also send

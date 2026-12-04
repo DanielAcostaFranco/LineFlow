@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { UserRole } from './schemas/user';
 import { imageProblem } from '../images';
+import { brandColorProblem } from '../brand';
 import { assertAdmin, parseInput, QueueError, type Actor, type QueueRepository } from './queue-domain';
 
 // ---------------------------------------------------------------------------
@@ -35,6 +36,8 @@ export interface OrganizationRecord {
   customerAccess?: CustomerAccess;
   /** Small square image as a data URL (see `src/lib/images.ts`), or null/missing for none. */
   logo?: string | null;
+  /** Hex color for the customer pages (join and ticket), or null/missing for LineFlow green. */
+  brandColor?: string | null;
   status: 'active' | 'deactivated';
   ownerId: string;
   createdAt: string;
@@ -135,12 +138,19 @@ const LogoSchema = z.string().max(250_000).superRefine((value, ctx) => {
   if (problem) ctx.addIssue({ code: 'custom', message: problem });
 });
 
+const BrandColorSchema = z.string().trim().toLowerCase().superRefine((value, ctx) => {
+  const problem = brandColorProblem(value);
+  if (problem) ctx.addIssue({ code: 'custom', message: problem });
+});
+
 const UpdateOrganizationInputSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   timezone: TimezoneSchema.optional(),
   customerAccess: z.enum(CUSTOMER_ACCESS_MODES).optional(),
   /** A data URL to set the logo, or null to remove it. */
-  logo: LogoSchema.nullable().optional()
+  logo: LogoSchema.nullable().optional(),
+  /** A hex color like #1a4fa0, or null to go back to LineFlow green. */
+  brandColor: BrandColorSchema.nullable().optional()
 }).strict();
 
 const MemberInputSchema = z.object({

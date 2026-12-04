@@ -90,6 +90,14 @@ export interface QueueEntry {
   closedReason?: ClosedReason;
   /** Staff member who called, completed, skipped or marked the entry as a no-show. */
   handledBy?: string;
+  /** The customer's rating of a completed visit. */
+  rating?: ServiceRating;
+}
+
+export interface ServiceRating {
+  stars: number;
+  comment?: string;
+  ratedAt: string;
 }
 
 export interface EntryCounts {
@@ -117,6 +125,8 @@ export interface QueueRepository {
   /** Must reject a second active (waiting/called) entry for the same customer and queue. */
   createEntry(entry: QueueEntry): Promise<void>;
   updateEntry(entry: QueueEntry): Promise<void>;
+  /** Saves a rating on a completed entry that has none yet; false if it was already rated. */
+  rateEntry(entryId: string, rating: ServiceRating): Promise<boolean>;
   findActiveEntry(queueId: string, customerId: string): Promise<QueueEntry | null>;
   /** Waiting or called entries of one customer, across all queues. */
   listActiveEntriesForCustomer(customerId: string): Promise<QueueEntry[]>;
@@ -432,6 +442,7 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
       waiting: waiting.map((entry, index) => ({ ...entry, position: index + 1 })),
       canAdminister: isOrganizationAdmin(actor, queue.organizationId),
       timing: serviceTiming(entries, queue.averageServiceMinutes),
+      ratings: ratingSummary(entries),
       serverTime: now()
     };
   }
@@ -441,11 +452,11 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
   const organization = await deps.organizations.getOrganization(queue.organizationId);
   return {
     queue: { ...publicQueue(queue), customerAccess: queueAccess(queue, organization), allowedEmailDomains: queue.allowedEmailDomains ?? [] },
-    organization: { name: organization?.name ?? '', logo: organization?.logo ?? null },
+    organization: { name: organization?.name ?? '', logo: organization?.logo ?? null, brandColor: organization?.brandColor ?? null },
     waitingCount: waiting.length,
     calledCount: called.length,
-    /** Minutes per customer: measured from recent services, or the queue's estimate. */
-    minutesPerCustomer: serviceTiming(entries, queue.averageServiceMinutes).averageMinutes,
+    /** Minutes per customer: the daily-summary estimate when the store has one, else measured from recent services. */
+    minutesPerCustomer: deps.queues.getServiceEstimate ? queue.averageServiceMinutes : serviceTiming(entries, queue.averageServiceMinutes).averageMinutes,
     myEntry: mine ? publicEntry(mine, entries) : null,
     serverTime: now()
   };
@@ -473,11 +484,11 @@ export async function joinQueue(
   } else if ((access === 'verified_account' || access === 'organization_email') && !actor.verifiedEmail) {
     throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to join this queue. Check your inbox for the link.');
   }
-  if (queue.admissionClosedOn === businessDate(Date.now(), queue.timezone)) throw new QueueError(409, 'ADMISSION_CLOSED', 'Admission is closed for today.');
   if (access === 'organization_email' && !emailMatchesDomains(actor.email, queue.allowedEmailDomains ?? [])) {
     const list = (queue.allowedEmailDomains ?? []).map((domain) => `@${domain}`).join(' or ');
     throw new QueueError(403, 'EMAIL_DOMAIN_NOT_ALLOWED', `This line is only for people with an ${list} email.`);
   }
+  if (queue.admissionClosedOn === businessDate(Date.now(), queue.timezone)) throw new QueueError(409, 'ADMISSION_CLOSED', 'Admission is closed for today.');
   if (queue.status !== 'open') throw new QueueError(409, 'QUEUE_NOT_OPEN', 'This queue is not accepting customers right now.');
   if (await deps.queues.findActiveEntry(queueId, actor.id)) {
     throw new QueueError(409, 'ALREADY_JOINED', 'You already have an active ticket in this queue.');
@@ -506,6 +517,104 @@ export async function leaveQueue(deps: Deps, actor: Actor, entryId: string): Pro
   const next = { ...entry, status: 'left' as const, leftAt: now() };
   await deps.queues.updateEntry(next);
   return next;
+}
+
+// ---------------------------------------------------------------------------
+// Ratings: customers rate a finished visit (1-5 stars and an optional comment)
+// ---------------------------------------------------------------------------
+
+const RatingInputSchema = z.object({
+  stars: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(500).optional()
+}).strict();
+
+export async function rateService(deps: Deps, actor: Actor, entryId: string, rawInput: unknown): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  if (entry.customerId !== actor.id) throw new QueueError(403, 'FORBIDDEN', 'You can only rate your own visit.');
+  if (entry.status !== 'completed') throw new QueueError(409, 'NOT_COMPLETED', 'You can rate your visit once you’ve been served.');
+  const { stars, comment } = parseInput(RatingInputSchema, rawInput);
+  const rating: ServiceRating = { stars, ...(comment ? { comment } : {}), ratedAt: now() };
+  if (entry.rating || !(await deps.queues.rateEntry(entry.id, rating))) {
+    throw new QueueError(409, 'ALREADY_RATED', 'You already rated this visit. Thank you!');
+  }
+  return { ...entry, rating };
+}
+
+export interface RatingSummary {
+  average: number | null;
+  count: number;
+  /** The latest 3 ratings for the host's queue view; the full list is on the ratings page. */
+  recent: { ticketCode: string; stars: number; comment?: string; ratedAt: string }[];
+}
+
+export function ratingSummary(entries: QueueEntry[]): RatingSummary {
+  const rated = entries.filter((e) => e.rating).sort((a, b) => b.rating!.ratedAt.localeCompare(a.rating!.ratedAt));
+  const total = rated.reduce((sum, e) => sum + e.rating!.stars, 0);
+  return {
+    average: rated.length ? Math.round((total / rated.length) * 10) / 10 : null,
+    count: rated.length,
+    recent: rated.slice(0, 3).map((e) => ({ ticketCode: e.ticketCode, ...e.rating! }))
+  };
+}
+
+export const RATINGS_PAGE_SIZE = 20;
+export const RATING_RANGES = ['today', '7d', '30d', 'all'] as const;
+export type RatingRange = (typeof RATING_RANGES)[number];
+
+/** Whether a rating falls in the range; "today" is the queue's business day in its timezone. */
+function ratedIn(ratedAt: string, range: RatingRange, timezone: string, nowMs = Date.now()) {
+  if (range === 'all') return true;
+  if (range === 'today') return businessDate(Date.parse(ratedAt), timezone) === businessDate(nowMs, timezone);
+  const days = range === '7d' ? 7 : 30;
+  return Date.parse(ratedAt) >= nowMs - days * 24 * 60 * 60 * 1000;
+}
+
+const RatingsQuerySchema = z.object({
+  range: z.enum(RATING_RANGES).default('all'),
+  stars: z.coerce.number().int().min(1).max(5).optional(),
+  withComments: z.boolean().default(false),
+  page: z.coerce.number().int().min(1).default(1)
+});
+
+/** Staff: ratings of one queue, newest first, by date range, stars and/or comments, 20 per page. */
+export async function listRatings(deps: Deps, actor: Actor, queueId: string, rawQuery: unknown) {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  if (!canHostQueue(actor, queue)) throw new QueueError(403, 'FORBIDDEN', 'You are not assigned to this queue.');
+  const query = parseInput(RatingsQuerySchema, rawQuery);
+  const all = (await deps.queues.listEntries(queueId))
+    .filter((e) => e.rating && ratedIn(e.rating.ratedAt, query.range, queue.timezone))
+    .sort((a, b) => b.rating!.ratedAt.localeCompare(a.rating!.ratedAt));
+  const byStars = [1, 2, 3, 4, 5].map((stars) => all.filter((e) => e.rating!.stars === stars).length);
+  const matching = all.filter((e) => (!query.stars || e.rating!.stars === query.stars) && (!query.withComments || e.rating!.comment));
+  const totalPages = Math.max(1, Math.ceil(matching.length / RATINGS_PAGE_SIZE));
+  const page = Math.min(query.page, totalPages);
+  return {
+    queue: { id: queue.id, name: queue.name },
+    summary: { ...ratingSummary(all), byStars },
+    filters: { range: query.range, stars: query.stars ?? null, withComments: query.withComments },
+    matchingCount: matching.length,
+    page,
+    totalPages,
+    items: matching.slice((page - 1) * RATINGS_PAGE_SIZE, page * RATINGS_PAGE_SIZE).map((e) => ({
+      ticketCode: e.ticketCode,
+      ...e.rating!
+    }))
+  };
+}
+
+/** Admin: every queue's ratings side by side (last 7 days and all time), to compare services. */
+export async function organizationRatings(deps: Deps, actor: Actor) {
+  const organizationId = actor.organizationId;
+  if (!organizationId || !isOrganizationAdmin(actor, organizationId)) throw new QueueError(403, 'FORBIDDEN', 'Only admins can see every queue’s ratings.');
+  const queues = await deps.queues.listQueuesForOrganization(organizationId);
+  const rows = await Promise.all(queues.map(async (queue) => {
+    const rated = (await deps.queues.listEntries(queue.id)).filter((e) => e.rating);
+    const recent = rated.filter((e) => ratedIn(e.rating!.ratedAt, '7d', queue.timezone));
+    const { average, count } = ratingSummary(rated);
+    const week = ratingSummary(recent);
+    return { id: queue.id, name: queue.name, status: queue.status, average, count, weekAverage: week.average, weekCount: week.count };
+  }));
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** A customer can read their own ticket; staff of the queue can read any ticket in it. */
@@ -576,6 +685,17 @@ export function serviceTiming(entries: QueueEntry[], initialMinutes: number) {
     ? samples.reduce((sum, sample) => sum + (sample.endedAt - sample.startedAt) / 60_000, 0) / samples.length
     : initialMinutes;
   return { averageMinutes, measured, sampleCount: samples.length, completedCount: entries.filter((e) => e.status === 'completed').length };
+}
+
+/** Starts timing only once the customer is actually being attended. */
+export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
+  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only called customers can start service.');
+  if (entry.serviceStartedAt) return entry;
+  const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
+  await deps.queues.updateEntry(updated);
+  return requireEntry(await deps.queues.getEntry(entryId));
 }
 
 /** Marks a called customer as served. */

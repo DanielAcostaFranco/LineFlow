@@ -13,3 +13,7 @@ if the logo should change, discuss it with the team first.
 In the app, use `src/lib/components/Logo.svelte` (`<Logo />`, `<Logo wordmark={false} />`, `<Logo variant="light" />`).
 
 Colors: green `#244e3b`, ink `#243e32`, sage `#eef3e9`. The wordmark is always lowercase.
+
+In the app, `<Logo />` takes its colors from the theme, so for a business with a brand color
+(its staff pages and its customers' join pages) the same mark is drawn in that color.
+The static SVG files above always stay green.

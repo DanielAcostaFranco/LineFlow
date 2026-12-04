@@ -93,6 +93,8 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
     async getQueue(id) { return fromDoc<QueueRecord>(await queues.findOne({ _id: id })); },
     async updateQueue(queue) { await reconcile(queue.id, async session => { await queues.replaceOne({ _id: queue.id }, toDoc(queue), { session }); }); },
     async deleteQueue(id) {
+      // Admin delete removes the queue with its whole history, daily summaries included.
+      await summaries.deleteMany({ queueId: id });
       await entries.deleteMany({ queueId: id });
       await queues.deleteOne({ _id: id });
     },
@@ -141,6 +143,11 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
       return (await entries.find({ queueId }).sort({ joinedAt: 1 }).toArray()).map((doc) => entryFromDoc(doc)!);
     },
     async getEntry(id) { return entryFromDoc(await entries.findOne({ _id: id })); },
+    async rateEntry(id, rating) {
+      // One rating per visit: only a completed entry without a rating can be updated.
+      const result = await entries.updateOne({ _id: id, status: 'completed', rating: { $exists: false } }, { $set: { rating } });
+      return result.modifiedCount === 1;
+    },
     async createEntry(entry) {
       try {
         await reconcile(entry.queueId, async session => { await entries.insertOne(entryToDoc(entry), { session }); });

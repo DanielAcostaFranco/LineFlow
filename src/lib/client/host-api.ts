@@ -19,6 +19,7 @@ export interface HostQueueDetail {
   waiting: HostEntry[];
   canAdminister: boolean;
   timing: { averageMinutes: number; measured: boolean; sampleCount: number; completedCount: number };
+  ratings: { average: number | null; count: number; recent: { ticketCode: string; stars: number; comment?: string; ratedAt: string }[] };
   serverTime: string;
 }
 
