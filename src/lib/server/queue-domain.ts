@@ -90,6 +90,14 @@ export interface QueueEntry {
   closedReason?: ClosedReason;
   /** Staff member who called, completed, skipped or marked the entry as a no-show. */
   handledBy?: string;
+  /** The customer's rating of a completed visit. */
+  rating?: ServiceRating;
+}
+
+export interface ServiceRating {
+  stars: number;
+  comment?: string;
+  ratedAt: string;
 }
 
 export interface EntryCounts {
@@ -117,6 +125,8 @@ export interface QueueRepository {
   /** Must reject a second active (waiting/called) entry for the same customer and queue. */
   createEntry(entry: QueueEntry): Promise<void>;
   updateEntry(entry: QueueEntry): Promise<void>;
+  /** Saves a rating on a completed entry that has none yet; false if it was already rated. */
+  rateEntry(entryId: string, rating: ServiceRating): Promise<boolean>;
   findActiveEntry(queueId: string, customerId: string): Promise<QueueEntry | null>;
   /** Waiting or called entries of one customer, across all queues. */
   listActiveEntriesForCustomer(customerId: string): Promise<QueueEntry[]>;
@@ -432,6 +442,7 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
       waiting: waiting.map((entry, index) => ({ ...entry, position: index + 1 })),
       canAdminister: isOrganizationAdmin(actor, queue.organizationId),
       timing: serviceTiming(entries, queue.averageServiceMinutes),
+      ratings: ratingSummary(entries),
       serverTime: now()
     };
   }
@@ -506,6 +517,44 @@ export async function leaveQueue(deps: Deps, actor: Actor, entryId: string): Pro
   const next = { ...entry, status: 'left' as const, leftAt: now() };
   await deps.queues.updateEntry(next);
   return next;
+}
+
+// ---------------------------------------------------------------------------
+// Ratings: customers rate a finished visit (1-5 stars and an optional comment)
+// ---------------------------------------------------------------------------
+
+const RatingInputSchema = z.object({
+  stars: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(500).optional()
+}).strict();
+
+export async function rateService(deps: Deps, actor: Actor, entryId: string, rawInput: unknown): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  if (entry.customerId !== actor.id) throw new QueueError(403, 'FORBIDDEN', 'You can only rate your own visit.');
+  if (entry.status !== 'completed') throw new QueueError(409, 'NOT_COMPLETED', 'You can rate your visit once you’ve been served.');
+  const { stars, comment } = parseInput(RatingInputSchema, rawInput);
+  const rating: ServiceRating = { stars, ...(comment ? { comment } : {}), ratedAt: now() };
+  if (entry.rating || !(await deps.queues.rateEntry(entry.id, rating))) {
+    throw new QueueError(409, 'ALREADY_RATED', 'You already rated this visit. Thank you!');
+  }
+  return { ...entry, rating };
+}
+
+export interface RatingSummary {
+  average: number | null;
+  count: number;
+  /** Latest ratings first, at most 5, for the host's queue view. */
+  recent: { ticketCode: string; stars: number; comment?: string; ratedAt: string }[];
+}
+
+export function ratingSummary(entries: QueueEntry[]): RatingSummary {
+  const rated = entries.filter((e) => e.rating).sort((a, b) => b.rating!.ratedAt.localeCompare(a.rating!.ratedAt));
+  const total = rated.reduce((sum, e) => sum + e.rating!.stars, 0);
+  return {
+    average: rated.length ? Math.round((total / rated.length) * 10) / 10 : null,
+    count: rated.length,
+    recent: rated.slice(0, 5).map((e) => ({ ticketCode: e.ticketCode, ...e.rating! }))
+  };
 }
 
 /** A customer can read their own ticket; staff of the queue can read any ticket in it. */

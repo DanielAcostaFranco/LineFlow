@@ -94,6 +94,7 @@
         // Our ticket left the line: find out how it ended.
         const entry = await fetch(`/api/entries/${ticket.id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
         finalStatus = entry?.entry?.status ?? 'left';
+        rated = !!entry?.entry?.rating;
       }
     } catch {
       // Offline: keep the last state and try again on the next tick.
@@ -170,7 +171,36 @@
     }
   }
 
-  function joinAgain() { ticket = null; finalStatus = null; captchaToken = ''; message = ''; }
+  // ---- Rating a finished visit ----
+  let rated = $state(false);
+  let stars = $state(0);
+  let comment = $state('');
+  let ratingMessage = $state('');
+  let sendingRating = $state(false);
+  const starLabels = ['Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
+
+  async function sendRating(event: SubmitEvent) {
+    event.preventDefault();
+    if (!ticket || sendingRating) return;
+    if (!stars) { ratingMessage = 'Choose from 1 to 5 stars.'; return; }
+    sendingRating = true;
+    ratingMessage = '';
+    try {
+      const response = await fetch(`/api/entries/${ticket.id}/rating`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(comment.trim() ? { stars, comment: comment.trim() } : { stars })
+      });
+      if (response.ok || response.status === 409) { rated = true; return; }
+      ratingMessage = await apiErrorMessage(response, 'We couldn’t send your rating. Please try again.');
+    } catch {
+      ratingMessage = networkErrorMessage();
+    } finally {
+      sendingRating = false;
+    }
+  }
+
+  function joinAgain() { ticket = null; finalStatus = null; rated = false; stars = 0; comment = ''; captchaToken = ''; message = ''; }
 </script>
 
 <svelte:head><title>{called ? '🔔 It’s your turn' : isNext ? 'You’re next' : queue.name} | {view.organization.name || 'LineFlow'}</title></svelte:head>
@@ -195,6 +225,39 @@
         <Button class="mt-5 w-full" onclick={joinAgain}>Join again</Button>
       {/if}
     </div>
+    {#if finalStatus === 'completed'}
+      <div class="mt-4 rounded-control border border-line bg-white p-6">
+        {#if rated}
+          <p role="status" class="text-center font-medium">Thanks for your feedback!</p>
+        {:else}
+          <form novalidate onsubmit={sendRating} class="space-y-4">
+            <fieldset>
+              <legend class="w-full text-center font-medium">How was your visit?</legend>
+              <div class="mt-3 flex justify-center gap-1">
+                {#each starLabels as label, i (label)}
+                  <label class="cursor-pointer rounded-control p-1 has-focus-visible:outline-2 has-focus-visible:outline-action">
+                    <input type="radio" name="stars" value={i + 1} bind:group={stars} class="sr-only" onchange={() => (ratingMessage = '')} />
+                    <svg aria-hidden="true" viewBox="0 0 24 24" class={['size-10 transition-colors', i < stars ? 'fill-action text-action' : 'fill-transparent text-line']}
+                      stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+                      <path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z" />
+                    </svg>
+                    <span class="sr-only">{i + 1} {i === 0 ? 'star' : 'stars'}: {label}</span>
+                  </label>
+                {/each}
+              </div>
+              <p class="mt-1 h-5 text-center text-sm text-muted" aria-hidden="true">{stars ? starLabels[stars - 1] : ''}</p>
+            </fieldset>
+            <div>
+              <label for="rating-comment" class="text-sm font-medium">Anything you’d like to add? <span class="font-normal text-muted">(optional)</span></label>
+              <textarea id="rating-comment" bind:value={comment} maxlength="500" rows="3"
+                class="mt-1 w-full rounded-control border border-line bg-white p-3"></textarea>
+            </div>
+            <FormAlert message={ratingMessage} />
+            <Button type="submit" class="w-full" loading={sendingRating} loadingLabel="Sending…">Send rating</Button>
+          </form>
+        {/if}
+      </div>
+    {/if}
   {:else if ticket}
     <!-- Live ticket -->
     <div class={['mt-6 rounded-control p-6 text-center', called ? 'border-2 border-action bg-action text-white' : isNext ? 'border-2 border-action bg-sage' : 'border border-line bg-white']} aria-live="polite">

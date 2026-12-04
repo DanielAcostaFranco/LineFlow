@@ -289,6 +289,25 @@
       {#if queue.status !== 'open'}<p class="mt-3 text-sm text-muted">Start the queue so people can join from this link.</p>{/if}
     </section>
 
+    <section aria-labelledby="ratings-heading" class="rounded-control border border-line bg-white p-5">
+      <h2 id="ratings-heading" class="font-medium">Customer ratings</h2>
+      {#if detail.ratings?.count}
+        <p class="mt-3 text-3xl font-medium tabular-nums">{detail.ratings.average}<span class="text-action" aria-hidden="true"> ★</span>
+          <span class="text-base text-muted">out of 5 · {detail.ratings.count} {detail.ratings.count === 1 ? 'rating' : 'ratings'}</span></p>
+        <ul class="mt-3 divide-y divide-line text-sm">
+          {#each detail.ratings.recent as r (r.ratedAt + r.ticketCode)}
+            <li class="py-2">
+              <span class="text-action" aria-label="{r.stars} out of 5 stars">{'★'.repeat(r.stars)}<span class="text-line">{'★'.repeat(5 - r.stars)}</span></span>
+              <span class="ml-1 text-muted tabular-nums">{r.ticketCode}</span>
+              {#if r.comment}<p class="mt-1 break-words">“{r.comment}”</p>{/if}
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="mt-2 text-sm text-muted">After you complete a service, the customer can rate it from 1 to 5 stars. Ratings show up here.</p>
+      {/if}
+    </section>
+
     <section aria-labelledby="average-heading" class="rounded-control border border-line bg-white p-5">
       <h2 id="average-heading" class="font-medium">Estimated service time</h2>
       <p class="mt-3 text-3xl font-medium tabular-nums">{(Math.round(queue.averageServiceMinutes * 10) / 10)} <span class="text-base text-muted">min / customer</span></p>
