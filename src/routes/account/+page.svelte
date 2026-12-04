@@ -10,7 +10,7 @@
   import PasswordRules from '#lib/components/PasswordRules.svelte';
   import TextField from '#lib/components/TextField.svelte';
   import { authClient } from '#lib/client/auth.ts';
-  import { apiErrorMessage, authErrorMessage, networkErrorMessage, validateName, validatePassword } from '#lib/client/auth-forms.ts';
+  import { apiErrorMessage, authErrorMessage, networkErrorMessage, validateName, validateOrganizationName, validatePassword } from '#lib/client/auth-forms.ts';
   import { oauthErrorMessage } from '#lib/client/oauth.ts';
   import { brandColorProblem, brandStyle, DEFAULT_BRAND_COLOR } from '#lib/brand.ts';
 
@@ -68,6 +68,36 @@
       return null;
     } catch {
       return networkErrorMessage();
+    }
+  }
+
+  // ---- Business name (admins) ----
+  // svelte-ignore state_referenced_locally
+  let businessName = $state(data.business?.name ?? '');
+  let businessNameError = $state<string | undefined>();
+  let businessNameStatus = $state('');
+  let savingBusinessName = $state(false);
+
+  async function saveBusinessName(event: SubmitEvent) {
+    event.preventDefault();
+    businessNameStatus = '';
+    businessNameError = validateOrganizationName(businessName);
+    if (businessNameError) return;
+    savingBusinessName = true;
+    try {
+      const response = await fetch('/api/organization', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: businessName.trim() })
+      });
+      if (!response.ok) { businessNameError = await apiErrorMessage(response, 'We couldn’t save the name.'); return; }
+      await invalidateAll();
+      businessName = businessName.trim();
+      businessNameStatus = 'Name saved.';
+    } catch {
+      businessNameError = networkErrorMessage();
+    } finally {
+      savingBusinessName = false;
     }
   }
 
@@ -279,6 +309,15 @@
         <div class="mt-5">
           <ImagePicker id="business-logo" label={`${data.business.name} logo`} image={data.business.logo} fallback={initials(data.business.name)} shape="square" onchange={saveLogo} />
         </div>
+        <form novalidate class="mt-6 space-y-3" onsubmit={saveBusinessName}>
+          <TextField id="business-name" label="Business name" autocomplete="organization" bind:value={businessName} error={businessNameError}
+            oninput={() => { businessNameError = undefined; businessNameStatus = ''; }} />
+          <p class="text-sm text-muted">Customers see this name when they join your lines. Your organization code stays the same.</p>
+          <div class="flex items-center gap-3">
+            <Button type="submit" variant="secondary" loading={savingBusinessName} loadingLabel="Saving…" disabled={businessName.trim() === data.business.name}>Save name</Button>
+            {#if businessNameStatus}<p role="status" class="text-sm text-action">{businessNameStatus}</p>{/if}
+          </div>
+        </form>
         <div class="mt-6">
           <label for="brand-color" class="font-medium">Brand color</label>
           <p class="mt-1 text-sm text-muted">Your logo and this color appear on the pages customers see when they join a line, so it looks like your own app.</p>

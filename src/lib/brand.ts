@@ -27,5 +27,11 @@ export function brandColorProblem(value: string): string | null {
 /** CSS variables that re-color the page (buttons, borders, highlights) with the brand color. */
 export function brandStyle(color: string | null | undefined) {
   if (!color || brandColorProblem(color)) return undefined;
-  return `--color-action: ${color}; --color-sage: color-mix(in srgb, ${color} 10%, white);`;
+  // Text and borders take a hint of the color too, so nothing stays LineFlow green.
+  return [
+    `--color-action: ${color}`,
+    `--color-sage: color-mix(in srgb, ${color} 10%, white)`,
+    `--color-ink: color-mix(in srgb, ${color} 30%, #161a18)`,
+    `--color-line: color-mix(in srgb, ${color} 14%, #e1e4e2)`
+  ].join('; ');
 }

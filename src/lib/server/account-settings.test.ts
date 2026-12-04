@@ -50,6 +50,22 @@ describe('business logo', () => {
 	});
 });
 
+describe('business name', () => {
+	it('lets an admin rename the business and keeps its code', async () => {
+		const before = (await getMyOrganization(world.deps, await actor('ana'))).organization;
+		await updateOrganization(world.deps, await actor('ana'), { name: '  Campus Services  ' });
+		const after = (await getMyOrganization(world.deps, await actor('ana'))).organization;
+		expect(after.name).toBe('Campus Services');
+		expect(after.publicCode).toBe(before.publicCode);
+	});
+
+	it('rejects names that are too short, and hosts', async () => {
+		await expect(updateOrganization(world.deps, await actor('ana'), { name: 'A' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+		await addMember(world.deps, await actor('ana'), { email: 'hal@example.com' });
+		await expect(updateOrganization(world.deps, await actor('hal'), { name: 'Hal’s place' })).rejects.toMatchObject({ status: 403 });
+	});
+});
+
 describe('brand color', () => {
 	it('lets an admin set a readable color, shows it to customers and can reset it', async () => {
 		await updateOrganization(world.deps, await actor('ana'), { brandColor: '#1A4FA0' });
