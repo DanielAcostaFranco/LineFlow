@@ -36,11 +36,6 @@
   let closeAdmissionDialog = $state<ConfirmDialog>();
   let slotsFull = $derived(detail.called.length >= queue.serviceSlots);
 
-  // Customer ratings: the latest 3, then "See more" adds 10 at a time.
-  let ratingsShown = $state(3);
-  let visibleRatings = $derived(detail.ratings?.recent.slice(0, ratingsShown) ?? []);
-  let hiddenRatings = $derived((detail.ratings?.recent.length ?? 0) - visibleRatings.length);
-
   // Chime when someone new joins. Ids already on screen at load don't count.
   // svelte-ignore state_referenced_locally
   let knownIds = new Set(detail.waiting.map((e) => e.id));
@@ -300,7 +295,7 @@
         <p class="mt-3 text-3xl font-medium tabular-nums">{detail.ratings.average}<span class="text-action" aria-hidden="true"> ★</span>
           <span class="text-base text-muted">out of 5 · {detail.ratings.count} {detail.ratings.count === 1 ? 'rating' : 'ratings'}</span></p>
         <ul class="mt-3 divide-y divide-line text-sm">
-          {#each visibleRatings as r (r.ratedAt + r.ticketCode)}
+          {#each detail.ratings.recent as r (r.ratedAt + r.ticketCode)}
             <li class="py-2">
               <span class="text-action" aria-label="{r.stars} out of 5 stars">{'★'.repeat(r.stars)}<span class="text-line">{'★'.repeat(5 - r.stars)}</span></span>
               <span class="ml-1 text-muted tabular-nums">{r.ticketCode}</span>
@@ -308,18 +303,8 @@
             </li>
           {/each}
         </ul>
-        <div class="mt-1 flex flex-wrap gap-4 text-sm">
-          {#if hiddenRatings > 0}
-            <button type="button" class="min-h-11 underline underline-offset-4" onclick={() => (ratingsShown += 10)}>
-              See more <span class="text-muted">({hiddenRatings} more)</span></button>
-          {/if}
-          {#if ratingsShown > 3}
-            <button type="button" class="min-h-11 underline underline-offset-4" onclick={() => (ratingsShown = 3)}>Show less</button>
-          {/if}
-        </div>
-        {#if hiddenRatings === 0 && detail.ratings.count > detail.ratings.recent.length}
-          <p class="text-xs text-muted">Showing the latest {detail.ratings.recent.length}.</p>
-        {/if}
+        <a href={resolve('/host/queues/[id]/ratings', { id: queue.id })} class="mt-1 inline-flex min-h-11 items-center text-sm underline underline-offset-4">
+          See all ratings{detail.ratings.count > detail.ratings.recent.length ? ` (${detail.ratings.count})` : ''}</a>
       {:else}
         <p class="mt-2 text-sm text-muted">After you complete a service, the customer can rate it from 1 to 5 stars. Ratings show up here.</p>
       {/if}

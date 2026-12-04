@@ -543,7 +543,7 @@ export async function rateService(deps: Deps, actor: Actor, entryId: string, raw
 export interface RatingSummary {
   average: number | null;
   count: number;
-  /** Latest ratings first, at most 50, for the host's queue view (it shows 3, then "See more"). */
+  /** The latest 3 ratings for the host's queue view; the full list is on the ratings page. */
   recent: { ticketCode: string; stars: number; comment?: string; ratedAt: string }[];
 }
 
@@ -553,7 +553,41 @@ export function ratingSummary(entries: QueueEntry[]): RatingSummary {
   return {
     average: rated.length ? Math.round((total / rated.length) * 10) / 10 : null,
     count: rated.length,
-    recent: rated.slice(0, 50).map((e) => ({ ticketCode: e.ticketCode, ...e.rating! }))
+    recent: rated.slice(0, 3).map((e) => ({ ticketCode: e.ticketCode, ...e.rating! }))
+  };
+}
+
+export const RATINGS_PAGE_SIZE = 20;
+
+const RatingsQuerySchema = z.object({
+  stars: z.coerce.number().int().min(1).max(5).optional(),
+  withComments: z.boolean().default(false),
+  page: z.coerce.number().int().min(1).default(1)
+});
+
+/** Staff: every rating of one queue, newest first, filtered by stars and/or comments, 20 per page. */
+export async function listRatings(deps: Deps, actor: Actor, queueId: string, rawQuery: unknown) {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  if (!canHostQueue(actor, queue)) throw new QueueError(403, 'FORBIDDEN', 'You are not assigned to this queue.');
+  const query = parseInput(RatingsQuerySchema, rawQuery);
+  const all = (await deps.queues.listEntries(queueId))
+    .filter((e) => e.rating)
+    .sort((a, b) => b.rating!.ratedAt.localeCompare(a.rating!.ratedAt));
+  const byStars = [1, 2, 3, 4, 5].map((stars) => all.filter((e) => e.rating!.stars === stars).length);
+  const matching = all.filter((e) => (!query.stars || e.rating!.stars === query.stars) && (!query.withComments || e.rating!.comment));
+  const totalPages = Math.max(1, Math.ceil(matching.length / RATINGS_PAGE_SIZE));
+  const page = Math.min(query.page, totalPages);
+  return {
+    queue: { id: queue.id, name: queue.name },
+    summary: { ...ratingSummary(all), byStars },
+    filters: { stars: query.stars ?? null, withComments: query.withComments },
+    matchingCount: matching.length,
+    page,
+    totalPages,
+    items: matching.slice((page - 1) * RATINGS_PAGE_SIZE, page * RATINGS_PAGE_SIZE).map((e) => ({
+      ticketCode: e.ticketCode,
+      ...e.rating!
+    }))
   };
 }
 

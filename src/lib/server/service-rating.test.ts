@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addMember, createOrganization } from './organization-domain';
-import { advanceNext, completeEntry, createQueue, getQueueDetail, joinQueue, rateService, transitionQueue } from './queue-domain';
+import { advanceNext, completeEntry, createQueue, getQueueDetail, joinQueue, listRatings, rateService, transitionQueue } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
 let world: ReturnType<typeof createMemoryDeps>;
@@ -52,5 +52,37 @@ describe('rating a visit', () => {
     const detail = await getQueueDetail(world.deps, await actor('hal'), queueId);
     expect('ratings' in detail && detail.ratings).toMatchObject({ average: 4.5, count: 2 });
     expect('ratings' in detail && detail.ratings?.recent.map((r) => r.stars).sort()).toEqual([4, 5]);
+  });
+});
+
+describe('ratings page', () => {
+  async function rateMany(starsList: number[]) {
+    for (const [i, stars] of starsList.entries()) {
+      const id = await servedTicket('cam');
+      await rateService(world.deps, await actor('cam'), id, i % 2 ? { stars } : { stars, comment: `Visit ${i}` });
+    }
+  }
+
+  it('lists every rating newest first, 20 per page, with counts per star', async () => {
+    await rateMany(Array.from({ length: 25 }, (_, i) => (i % 5) + 1));
+    const first = await listRatings(world.deps, await actor('hal'), queueId, {});
+    expect(first).toMatchObject({ page: 1, totalPages: 2, matchingCount: 25, summary: { count: 25, byStars: [5, 5, 5, 5, 5] } });
+    expect(first.items).toHaveLength(20);
+    const second = await listRatings(world.deps, await actor('hal'), queueId, { page: '2' });
+    expect(second.items).toHaveLength(5);
+    const times = [...first.items, ...second.items].map((r) => r.ratedAt);
+    expect(times).toEqual([...times].sort().reverse());
+  });
+
+  it('filters by stars and by comments', async () => {
+    await rateMany([5, 5, 1, 4]);
+    expect((await listRatings(world.deps, await actor('hal'), queueId, { stars: '5' })).matchingCount).toBe(2);
+    const withComments = await listRatings(world.deps, await actor('hal'), queueId, { withComments: true });
+    expect(withComments.items.every((r) => r.comment)).toBe(true);
+    expect(withComments.matchingCount).toBe(2);
+  });
+
+  it('is only for staff of the queue', async () => {
+    await expect(listRatings(world.deps, await actor('cam'), queueId, {})).rejects.toMatchObject({ status: 403 });
   });
 });
