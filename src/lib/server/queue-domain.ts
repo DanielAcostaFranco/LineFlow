@@ -543,7 +543,7 @@ export async function rateService(deps: Deps, actor: Actor, entryId: string, raw
 export interface RatingSummary {
   average: number | null;
   count: number;
-  /** Latest ratings first, at most 5, for the host's queue view. */
+  /** Latest ratings first, at most 50, for the host's queue view (it shows 3, then "See more"). */
   recent: { ticketCode: string; stars: number; comment?: string; ratedAt: string }[];
 }
 
@@ -553,7 +553,7 @@ export function ratingSummary(entries: QueueEntry[]): RatingSummary {
   return {
     average: rated.length ? Math.round((total / rated.length) * 10) / 10 : null,
     count: rated.length,
-    recent: rated.slice(0, 5).map((e) => ({ ticketCode: e.ticketCode, ...e.rating! }))
+    recent: rated.slice(0, 50).map((e) => ({ ticketCode: e.ticketCode, ...e.rating! }))
   };
 }
 
