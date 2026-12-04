@@ -647,6 +647,17 @@ export async function advanceNext(deps: Deps, actor: Actor, queueId: string): Pr
   return updated;
 }
 
+/** Starts timing only once the customer is actually being attended. */
+export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
+  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only called customers can start service.');
+  if (entry.serviceStartedAt) return entry;
+  const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
+  await deps.queues.updateEntry(updated);
+  return requireEntry(await deps.queues.getEntry(entryId));
+}
+
 // ---------------------------------------------------------------------------
 // Service timing (server-authoritative)
 // ---------------------------------------------------------------------------
