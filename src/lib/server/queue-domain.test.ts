@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addMember, createOrganization, removeMember } from './organization-domain';
 import {
-  advanceNext, assignHosts, completeEntry, createQueue, getQueueDetail, joinQueue, leaveQueue,
-  listQueues, removeEntry, transitionQueue, updateQueue, startService, getDailySummaries, closeAdmission
   advanceNext, assignHosts, completeEntry, createQueue, deleteQueue, getQueueDetail, joinQueue, leaveQueue,
-  listQueues, removeEntry, transitionQueue, updateQueue
+  listQueues, removeEntry, transitionQueue, updateQueue, startService, getDailySummaries, closeAdmission
 } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
@@ -222,6 +220,9 @@ describe('daily admission close', () => {
     const saved = (await world.deps.queues.getQueue(q.id))!;
     await world.deps.queues.updateQueue({ ...saved, admissionClosedOn: '2000-01-01' });
     expect((await transitionQueue(world.deps, await actor('hal'), q.id, 'open')).status).toBe('open');
+  });
+});
+
 describe('per-queue access and deletion', () => {
   let queueId: string;
   beforeEach(async () => {

@@ -13,7 +13,7 @@ export interface HostEntry {
 export interface HostQueueDetail {
   queue: {
     id: string; name: string; status: 'open' | 'paused' | 'closed'; capacity: number; serviceSlots: number;
-    averageServiceMinutes: number; visibility: 'public' | 'private'; timezone: string;
+    averageServiceMinutes: number; visibility: 'public' | 'private'; timezone: string; admissionClosedOn?: string;
   };
   called: HostEntry[];
   waiting: HostEntry[];

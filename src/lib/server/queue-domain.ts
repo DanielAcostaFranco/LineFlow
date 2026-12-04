@@ -83,7 +83,6 @@ export interface QueueEntry {
   /** When the host started serving a called customer (they arrived at the counter). */
   serviceStartedAt?: string;
   completedAt?: string;
-  serviceStartedAt?: string;
   skippedAt?: string;
   noShowAt?: string;
   leftAt?: string;
@@ -438,11 +437,7 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
   }
   // Private queues aren't listed anywhere, but their link works: having the link is the access.
   const mine = entries.find((entry) => entry.customerId === actor.id && isActiveEntry(entry));
-  if (queue.visibility === 'private' && !mine && actor.organizationId !== queue.organizationId) {
-    throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
-  }
   queue.averageServiceMinutes = await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
-  const customerAccess = customerAccessOf(await deps.organizations.getOrganization(queue.organizationId));
   const organization = await deps.organizations.getOrganization(queue.organizationId);
   return {
     queue: { ...publicQueue(queue), customerAccess: queueAccess(queue, organization), allowedEmailDomains: queue.allowedEmailDomains ?? [] },
@@ -552,6 +547,8 @@ export async function startService(deps: Deps, actor: Actor, entryId: string): P
   const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
   await deps.queues.updateEntry(updated);
   return requireEntry(await deps.queues.getEntry(entryId));
+}
+
 // ---------------------------------------------------------------------------
 // Service timing (server-authoritative)
 // ---------------------------------------------------------------------------
@@ -579,17 +576,6 @@ export function serviceTiming(entries: QueueEntry[], initialMinutes: number) {
     ? samples.reduce((sum, sample) => sum + (sample.endedAt - sample.startedAt) / 60_000, 0) / samples.length
     : initialMinutes;
   return { averageMinutes, measured, sampleCount: samples.length, completedCount: entries.filter((e) => e.status === 'completed').length };
-}
-
-/** The called customer arrived: start their service timer. Idempotent. */
-export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
-  const entry = requireEntry(await deps.queues.getEntry(entryId));
-  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
-  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Call this customer before serving them.');
-  if (entry.serviceStartedAt) return entry;
-  const updated: QueueEntry = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
-  await deps.queues.updateEntry(updated);
-  return updated;
 }
 
 /** Marks a called customer as served. */
