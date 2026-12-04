@@ -1,4 +1,5 @@
-import { MongoServerError, ObjectId, type Collection, type Db, type Document } from 'mongodb';
+import { buildDailySummaries, estimateFromSummaries, type QueueDailySummary } from './queue-daily-summaries';
+import { MongoServerError, ObjectId, type Collection, type Db, type Document, type ClientSession } from 'mongodb';
 import type { UserRole } from './schemas/user';
 import { QueueError, type EntryCounts, type QueueEntry, type QueueRecord, type QueueRepository } from './queue-domain';
 import type {
@@ -18,6 +19,7 @@ export const COLLECTIONS = {
   invitations: 'invitations',
   queues: 'queues',
   entries: 'queueEntries',
+  dailySummaries: 'queueDailySummaries',
   /** Owned by better-auth. */
   users: 'user'
 } as const;
@@ -29,7 +31,7 @@ function toDoc<T extends { id: string }>(record: T): Stored<T> {
 
 function fromDoc<T extends { id: string }>(doc: Stored<T> | null): T | null {
   if (!doc) return null;
-  const { _id, ...rest } = doc;
+  const { _id, summaryRevision: _revision, ...rest } = doc as Stored<T> & { summaryRevision?: number };
   return { id: _id, ...rest } as unknown as T;
 }
 
@@ -65,10 +67,31 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
   const queues = db.collection<Stored<QueueRecord>>(COLLECTIONS.queues);
   const entries = db.collection<StoredEntry>(COLLECTIONS.entries);
 
+  const summaries = db.collection<QueueDailySummary>(COLLECTIONS.dailySummaries);
+
+  // Lock the queue document before reading entries. Concurrent transactions on this
+  // queue retry with a fresh snapshot; totals are rebuilt, never blindly incremented.
+  async function reconcile(queueId: string, change?: (session: ClientSession) => Promise<void>) {
+    return db.client.withSession(async session => session.withTransaction(async () => {
+      const locked = await queues.updateOne({ _id: queueId }, { $inc: { summaryRevision: 1 } }, { session });
+      if (!locked.matchedCount) throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
+      if (change) await change(session);
+      const queue = fromDoc<QueueRecord>(await queues.findOne({ _id: queueId }, { session }))!;
+      const visits = (await entries.find({ queueId }, { session }).toArray()).map(doc => entryFromDoc(doc)!);
+      const previous = await summaries.find({ queueId }, { session }).toArray();
+      const timestamp = Date.now();
+      const daily = buildDailySummaries(queue, visits, previous, timestamp);
+      for (const summary of daily) await summaries.replaceOne({ _id: summary._id }, summary, { upsert: true, session });
+      return { daily, minutes: estimateFromSummaries(queue, visits, daily, timestamp) };
+    }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } }));
+  }
+
   return {
+    async getDailySummaries(queueId) { return (await reconcile(queueId))!.daily; },
+    async getServiceEstimate(queueId) { return (await reconcile(queueId))!.minutes; },
     async createQueue(queue) { await queues.insertOne(toDoc(queue)); },
     async getQueue(id) { return fromDoc<QueueRecord>(await queues.findOne({ _id: id })); },
-    async updateQueue(queue) { await queues.replaceOne({ _id: queue.id }, toDoc(queue)); },
+    async updateQueue(queue) { await reconcile(queue.id, async session => { await queues.replaceOne({ _id: queue.id }, toDoc(queue), { session }); }); },
     async listQueuesForOrganization(organizationId) {
       return fromDocs<QueueRecord>(await queues.find({ organizationId }).sort({ createdAt: 1 }).toArray());
     },
@@ -116,13 +139,25 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
     async getEntry(id) { return entryFromDoc(await entries.findOne({ _id: id })); },
     async createEntry(entry) {
       try {
-        await entries.insertOne(entryToDoc(entry));
+        await reconcile(entry.queueId, async session => { await entries.insertOne(entryToDoc(entry), { session }); });
       } catch (error) {
         if (isDuplicateKey(error)) throw new QueueError(409, 'ALREADY_JOINED', 'You already have an active ticket in this queue.');
         throw error;
       }
     },
-    async updateEntry(entry) { await entries.replaceOne({ _id: entry.id }, entryToDoc(entry)); },
+    async updateEntry(entry) {
+      await reconcile(entry.queueId, async session => {
+        const current = entryFromDoc(await entries.findOne({ _id: entry.id }, { session }));
+        if (!current) throw new QueueError(404, 'ENTRY_NOT_FOUND', 'Queue entry not found.');
+        // A stale request must not undo a terminal state or restart a running timer.
+        if (!['waiting', 'called'].includes(current.status)) {
+          if (current.status === entry.status) return;
+          throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'This entry has already finished.');
+        }
+        const next = { ...entry, ...(current.serviceStartedAt ? { serviceStartedAt: current.serviceStartedAt } : {}) };
+        await entries.replaceOne({ _id: entry.id }, entryToDoc(next), { session });
+      });
+    },
     async listActiveEntriesForCustomer(customerId) {
       return (await entries.find({ customerId, status: { $in: ['waiting', 'called'] } }).toArray()).map((doc) => entryFromDoc(doc)!);
     },
@@ -216,6 +251,7 @@ export function createMongoUserDirectory(db: Db): UserDirectory {
 
 export async function ensureIndexes(db: Db): Promise<void> {
   await Promise.all([
+    db.collection(COLLECTIONS.dailySummaries).createIndex({ queueId: 1, businessDate: 1 }, { unique: true, name: "daily_summary_queue_day" }),
     db.collection(COLLECTIONS.organizations).createIndex({ publicCode: 1 }, { name: 'organizations_public_code', unique: true }),
     db.collection(COLLECTIONS.members).createIndex(
       { userId: 1 },

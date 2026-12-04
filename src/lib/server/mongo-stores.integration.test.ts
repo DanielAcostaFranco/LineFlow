@@ -82,4 +82,23 @@ describe.skipIf(!uri)('MongoDB stores (integration)', () => {
     await repo.createMember({ id: randomUUID(), ...member, organizationId: 'other' });
     expect((await repo.getActiveMembership('u1'))?.organizationId).toBe('other');
   });
+  it('persists summaries atomically and does not double-count concurrent completions', async () => {
+    const repo = createMongoQueueRepository(db);
+    const q = queue();
+    await repo.createQueue(q);
+    const person = entry(q.id, 'timed');
+    await repo.createEntry(person);
+    const ended = new Date().toISOString();
+    const started = new Date(Date.now() - 60000).toISOString();
+    const completed = { ...person, status: 'completed' as const, calledAt: person.joinedAt, serviceStartedAt: started, completedAt: ended };
+    await Promise.all([repo.updateEntry(completed), repo.updateEntry(completed)]);
+    const reopened = createMongoQueueRepository(db);
+    const summary = (await reopened.getDailySummaries!(q.id)).find(s => s.totalPeopleServed > 0)!;
+    expect(summary.totalPeopleServed).toBe(1);
+    expect(summary.timedServiceCount).toBe(1);
+    expect(summary.totalServiceSeconds).toBeCloseTo(60, 0);
+    expect(await db.collection('queueDailySummaries').countDocuments({ queueId: q.id, businessDate: summary.businessDate })).toBe(1);
+    await expect(repo.updateEntry({ ...person, status: 'called' })).rejects.toMatchObject({ code: 'INVALID_ENTRY_TRANSITION' });
+  });
+
 });

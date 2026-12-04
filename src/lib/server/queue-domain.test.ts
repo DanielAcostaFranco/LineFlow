@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { addMember, createOrganization, removeMember } from './organization-domain';
 import {
   advanceNext, assignHosts, completeEntry, createQueue, getQueueDetail, joinQueue, leaveQueue,
-  listQueues, removeEntry, transitionQueue, updateQueue
+  listQueues, removeEntry, transitionQueue, updateQueue, startService, getDailySummaries, closeAdmission
 } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
@@ -184,5 +184,41 @@ describe('turns', () => {
     const { entry } = await joinQueue(world.deps, await actor('cam'), queueId);
     await transitionQueue(world.deps, await actor('ana'), queueId, 'closed');
     expect(world.entries.get(entry.id)).toMatchObject({ status: 'closed', closedReason: 'queue_closed' });
+  });
+});
+
+describe('service timing and summary permissions', () => {
+  it('starts only called visits, preserves the start on retry and restricts access', async () => {
+    const q = await setup();
+    await transitionQueue(world.deps, await actor('hal'), q.id, 'open');
+    const { entry } = await joinQueue(world.deps, await actor('cam'), q.id);
+    await expectError(startService(world.deps, await actor('hal'), entry.id), 409, 'INVALID_ENTRY_TRANSITION');
+    await advanceNext(world.deps, await actor('hal'), q.id);
+    await expectError(startService(world.deps, await actor('hil'), entry.id), 403, 'FORBIDDEN');
+    const started = await startService(world.deps, await actor('hal'), entry.id);
+    expect(started.serviceStartedAt).toBeTruthy();
+    expect((await startService(world.deps, await actor('hal'), entry.id)).serviceStartedAt).toBe(started.serviceStartedAt);
+    await expectError(getDailySummaries(world.deps, await actor('cam'), q.id), 403, 'FORBIDDEN');
+    await expectError(getDailySummaries(world.deps, await actor('hil'), q.id), 403, 'FORBIDDEN');
+    expect(await getDailySummaries(world.deps, await actor('hal'), q.id)).toEqual([]);
+  });
+});
+
+describe('daily admission close', () => {
+  it('blocks new joins and reopening while allowing existing tickets to finish', async () => {
+    const q = await setup();
+    await transitionQueue(world.deps, await actor('hal'), q.id, 'open');
+    const { entry } = await joinQueue(world.deps, await actor('cam'), q.id);
+    await expectError(closeAdmission(world.deps, await actor('hil'), q.id), 403, 'FORBIDDEN');
+    await closeAdmission(world.deps, await actor('hal'), q.id);
+    expect((await world.deps.queues.getEntry(entry.id))?.status).toBe('waiting');
+    await expectError(joinQueue(world.deps, await actor('cy'), q.id), 409, 'ADMISSION_CLOSED');
+    await expectError(transitionQueue(world.deps, await actor('hal'), q.id, 'open'), 409, 'ADMISSION_CLOSED');
+    await advanceNext(world.deps, await actor('hal'), q.id);
+    await startService(world.deps, await actor('hal'), entry.id);
+    expect((await completeEntry(world.deps, await actor('hal'), entry.id)).status).toBe('completed');
+    const saved = (await world.deps.queues.getQueue(q.id))!;
+    await world.deps.queues.updateQueue({ ...saved, admissionClosedOn: '2000-01-01' });
+    expect((await transitionQueue(world.deps, await actor('hal'), q.id, 'open')).status).toBe('open');
   });
 });
