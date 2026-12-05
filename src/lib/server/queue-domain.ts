@@ -687,17 +687,6 @@ export function serviceTiming(entries: QueueEntry[], initialMinutes: number) {
   return { averageMinutes, measured, sampleCount: samples.length, completedCount: entries.filter((e) => e.status === 'completed').length };
 }
 
-/** Starts timing only once the customer is actually being attended. */
-export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
-  const entry = requireEntry(await deps.queues.getEntry(entryId));
-  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
-  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only called customers can start service.');
-  if (entry.serviceStartedAt) return entry;
-  const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
-  await deps.queues.updateEntry(updated);
-  return requireEntry(await deps.queues.getEntry(entryId));
-}
-
 /** Marks a called customer as served. */
 export async function completeEntry(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
   const entry = requireEntry(await deps.queues.getEntry(entryId));
