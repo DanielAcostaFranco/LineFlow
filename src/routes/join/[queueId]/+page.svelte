@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import Button from '#lib/components/Button.svelte';
@@ -8,6 +9,7 @@
   import TextField from '#lib/components/TextField.svelte';
   import Turnstile from '#lib/components/Turnstile.svelte';
   import { apiErrorMessage, authLink, networkErrorMessage } from '#lib/client/auth-forms.ts';
+  import { authClient } from '#lib/client/auth.ts';
   import { soundReady, unlockSound } from '#lib/client/sound.ts';
   import { alertTurn, allowScreenOff, keepScreenOn, notificationsSupported, requestNotifications, turnChange } from '#lib/client/turn-alerts.ts';
   import { estimatedWaitMinutes, finalMessages, type CustomerEntry, type PublicQueueView } from '#lib/client/customer-ticket.ts';
@@ -202,6 +204,24 @@
     }
   }
 
+  // This page hides LineFlow's menu (it wears the business's brand), so it offers its own way
+  // to sign out and come back with another account, e.g. one with the right email domain.
+  let switching = $state(false);
+  async function switchAccount() {
+    if (switching) return;
+    switching = true;
+    message = '';
+    try {
+      const { error } = await authClient.signOut();
+      if (error) { message = 'We couldn’t sign you out. Please try again.'; return; }
+      await goto(authLink('/login', here), { invalidateAll: true });
+    } catch {
+      message = networkErrorMessage();
+    } finally {
+      switching = false;
+    }
+  }
+
   function joinAgain() { ticket = null; finalStatus = null; rated = false; stars = 0; comment = ''; captchaToken = ''; message = ''; }
 </script>
 
@@ -312,6 +332,8 @@
     {:else if user}
       {#if queue.customerAccess === 'organization_email' && !emailAllowed}
         <p class="mt-6 rounded-control border border-amber-300 bg-amber-50 p-4 text-sm">This line is only for people with {domainList} email. You’re signed in as {user.email}.</p>
+        <div class="mt-4"><FormAlert {message} /></div>
+        <Button class="mt-4 w-full" loading={switching} loadingLabel="Signing out…" onclick={switchAccount}>Use another account</Button>
       {:else if (queue.customerAccess === 'verified_account' || queue.customerAccess === 'organization_email') && !user.emailVerified}
         <p class="mt-6 rounded-control border border-amber-300 bg-amber-50 p-4 text-sm">This line requires a verified email. Check your inbox for the verification link.</p>
       {:else}
@@ -338,6 +360,14 @@
         <a href={authLink('/login', here)} class="inline-flex min-h-11 items-center justify-center rounded-control bg-action px-4 font-medium text-white">Log in to join</a>
         <a href={authLink('/signup', here)} class="inline-flex min-h-11 items-center justify-center rounded-control border border-line bg-white px-4 font-medium">Create an account</a>
       </div>
+    {/if}
+    <!-- The "Use another account" button already covers a signed-in user with the wrong email domain. -->
+    {#if user && !(queue.status === 'open' && queue.customerAccess === 'organization_email' && !emailAllowed)}
+      <p class="mt-4 text-center text-sm text-muted">
+        Signed in as {user.email}. Not you?
+        <button type="button" class="min-h-11 text-ink underline underline-offset-4 disabled:opacity-50" disabled={switching} onclick={switchAccount}>
+          {switching ? 'Signing out…' : 'Switch account'}</button>
+      </p>
     {/if}
   {/if}
 </section>
