@@ -6,7 +6,7 @@ import type { PageServerLoad } from './$types';
 /** Hosts see the queues assigned to them; admins see every queue in their organization. */
 export const load: PageServerLoad = async (event) => {
 	const actor = actorFrom(event);
-	const queues = (await listQueues(deps, actor)) as (QueueRecord & { waitingCount: number; calledCount: number })[];
+	const queues = (await listQueues(deps, actor)) as (QueueRecord & { estimatedServiceMinutes: number; waitingCount: number; calledCount: number })[];
 	// Admins edit queues from a dialog here, so they get every setting; queues without their own
 	// access setting follow the organization's.
 	const organization = actor.organizationId ? await deps.organizations.getOrganization(actor.organizationId) : null;
@@ -20,7 +20,7 @@ export const load: PageServerLoad = async (event) => {
 				capacity: queue.capacity,
 				waitingCount: queue.waitingCount,
 				servingCount: queue.calledCount,
-				avgServiceMinutes: queue.averageServiceMinutes,
+				avgServiceMinutes: queue.estimatedServiceMinutes,
 				averageServiceMinutes: queue.averageServiceMinutes,
 				serviceSlots: queue.serviceSlots,
 				visibility: queue.visibility,

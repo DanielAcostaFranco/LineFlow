@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { businessDate, closingTimestamp, freezeCutoff, serviceAverage } from './service-timing';
+import { businessDate, closingTimestamp, freezeCutoff, roundMinutes, serviceAverage } from './service-timing';
 import { applyHostAction, refreshTiming, type HostTiming } from './mock-host-timing';
 
 const morning = Date.parse('2026-12-02T17:00:00Z'); // 10am Boise
@@ -79,5 +79,13 @@ describe('service timestamps', () => {
     s = applyHostAction(s, {type:'complete', ticket:'A1'}, morning + 600000);
     expect(s.active[0].number).toBe('A2');
     expect(s.active[0].startedAt).toBe(morning + 1000);
+  });
+});
+
+describe('roundMinutes', () => {
+  it('shows at most one decimal', () => {
+    expect(roundMinutes(0.41014999999999996)).toBe(0.4);
+    expect(roundMinutes(5)).toBe(5);
+    expect(roundMinutes(7.25)).toBe(7.3);
   });
 });

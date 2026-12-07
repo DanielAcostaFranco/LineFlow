@@ -6,8 +6,9 @@ export interface AdminMember { userId: string; role: MemberRole; name: string; e
 export interface AdminInvitation { id: string; email: string; role: MemberRole; expiresAt: string; createdAt: string }
 export interface AdminQueue {
   id: string; name: string; status: 'open' | 'paused' | 'closed'; visibility: 'public' | 'private';
-  capacity: number; serviceSlots: number; averageServiceMinutes: number; hostIds: string[]; waitingCount: number; calledCount: number;
+  capacity: number; serviceSlots: number; averageServiceMinutes: number; estimatedServiceMinutes: number; hostIds: string[]; waitingCount: number; calledCount: number;
   customerAccess: CustomerAccess; allowedEmailDomains: string[];
+  timezone: string; admissionClosedOn?: string;
 }
 
 export type CustomerAccess = 'guest' | 'account' | 'verified_account' | 'organization_email';

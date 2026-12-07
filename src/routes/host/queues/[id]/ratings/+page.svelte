@@ -89,7 +89,7 @@
           {#each data.items as r (r.ratedAt + r.ticketCode)}
             <li class="p-4">
               <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <span class="text-lg text-action" aria-label="{r.stars} out of 5 stars">{'★'.repeat(r.stars)}<span class="text-line">{'★'.repeat(5 - r.stars)}</span></span>
+                <span class="text-lg text-action" role="img" aria-label="{r.stars} out of 5 stars">{'★'.repeat(r.stars)}<span class="text-line">{'★'.repeat(5 - r.stars)}</span></span>
                 <span class="text-sm text-muted"><span class="tabular-nums">{r.ticketCode}</span> · {dateFormat.format(new Date(r.ratedAt))}</span>
               </div>
               {#if r.comment}<p class="mt-2 break-words">“{r.comment}”</p>{:else}<p class="mt-2 text-sm text-muted">No comment.</p>{/if}
