@@ -1,65 +1,147 @@
 # LineFlow
 
-The frontend uses SvelteKit, TypeScript, Tailwind CSS and Vite. See [PLAN.md](./PLAN.md) for the project blueprint. The component preview at `/preview` uses sample data and code `CAMPUS`; signup and login use Better Auth and MongoDB.
+**Less waiting. More living.** LineFlow is a digital line for offices, help desks and service counters. Customers join from their phone (QR code, link or organization code), wait wherever they like, and get an alert when it's their turn. Staff run the line from a live dashboard, and admins manage their team, their queues and their brand.
 
-## Local setup
+- **Live app:** https://lineflow-rho.vercel.app
+- **Stack:** SvelteKit (Svelte 5) · TypeScript · Tailwind CSS · MongoDB Atlas · Better Auth · Vercel
+- **Demo script:** [docs/DEMO.md](docs/DEMO.md)
 
-1. Install Node.js 22.17 or newer and run `npm ci`.
-2. In MongoDB Atlas, create or use a project and cluster. Create a database user with only the permissions needed for the LineFlow database, including creating collections and indexes. Add only your current trusted IP address (or an appropriately restricted private network) to the project's network access list. Do not allow access from everywhere.
-3. Obtain the cluster's driver connection string from Atlas. Choose a database name, such as `lineflow`; MongoDB creates the database and collections when first written. URL-encode special characters in the database user's username and password in the URI.
-4. Copy `.env.example` to `.env` in the project root. `.env` is ignored by Git; never commit or share it. Set:
-   - `MONGODB_URI`: the Atlas driver URI, including your database user's credentials.
-   - `MONGODB_DB`: the database name chosen above.
-   - `BETTER_AUTH_SECRET`: your own cryptographically random secret, at least 32 characters. Generate one locally with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and paste it into `.env`.
-   - `BETTER_AUTH_URL`: the app's origin, for example `http://localhost:5173` for local development. Use the actual HTTPS origin for deployed environments.
-5. Run `npm run dev` and open the URL printed by Vite. Keep the configured auth URL consistent with the URL used in the browser. The app uses secure session cookies; use localhost for local development or HTTPS elsewhere.
+## Features
 
-Use separate credentials and secrets for separate environments. All instances serving the same deployment must use that deployment's same secret. Never put real secrets or Atlas credentials in `.env.example`.
+### Customers
+- Join a line by **scanning its QR code**, opening its link, or typing the business's **organization code** at `/join`.
+- Join **as a guest** (name + captcha) or with an account, depending on what the business allows. A queue can also require a **verified email** or an email from the business's **own domain** (for example `@byui.edu`).
+- See a **live ticket**: place in line, people ahead and estimated wait. It refreshes on its own.
+- **Alerts** when they're next and when it's their turn: sound (iPhone and Android), vibration and a system notification (Android). The screen stays on while they wait.
+- After being served, **rate the visit** from 1 to 5 stars with an optional comment.
+- Leave the line at any time, or switch accounts from the join page.
+
+### Hosts (staff)
+- See only the queues they're assigned to.
+- **Start, pause** and **close admission** for the day.
+- **Call next** (FIFO), **start serving**, **complete**, or remove someone as a **no-show / skipped**.
+- Several staff can serve at once ("Staff serving"). The estimated service time comes from real service times (the previous day, or today's after 3 services).
+- A chime plays when someone new joins.
+- Share the line with a QR code, a link or a printable sign.
+
+### Admins
+- Create, edit and delete queues. Choose **who can join** (anyone, account, verified account, organization email domain) and whether the queue is public or link-only.
+- Manage the team: invite or add hosts and admins, change roles, transfer ownership, leave the organization.
+- **Branding:** business name, logo (any shape) and brand color. Customers see the company's look on the join page ("Powered by LineFlow"), and staff see the whole app in that color.
+- **Customer ratings:** an overview of every queue (last 7 days and all time) and a ratings page per queue with filters by period, stars and comments.
+
+## Roles
+
+| Role | Who | Where they land |
+| --- | --- | --- |
+| `admin` | Manages one organization | `/admin` |
+| `host` | Staff assigned to some of its queues | `/host/dashboard` |
+| `customer` | Anyone with an account | `/join` |
+| guest | No account (a cookie keeps their ticket) | the queue's join page |
+
+The role comes from the person's active organization membership. Every permission is checked on the server; hiding a button is never the only protection. More detail in [docs/BACKEND.md](docs/BACKEND.md).
+
+## Getting started
+
+1. Install **Node.js 22.17+** and run `npm ci`.
+2. Copy `.env.example` to `.env` and fill it in (`.env` is ignored by Git; never commit it):
+   - `MONGODB_URI`, `MONGODB_DB`: your MongoDB Atlas connection and database name. Use a separate database for development (we use `lineflow_dev`).
+   - `BETTER_AUTH_SECRET`: a random secret of 32+ characters, for example from `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+   - `BETTER_AUTH_URL`: the app's origin, such as `http://localhost:5173`.
+   - Optional: `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google sign-in), SMTP or Resend (verification emails; in development the link is printed in the terminal), and `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` (guest captcha; skipped in development when empty).
+3. Run `npm run dev` and open the URL Vite prints.
+4. Create your first business: sign up, then go to **For business** (`/signup/business`). Or, for an existing account:
+
+   ```bash
+   npm run make-admin -- you@example.com "Student Services" America/Denver
+   ```
 
 ### Google sign-in
+Create a **Web application** OAuth client in Google Cloud and register the redirect URI `<origin>/api/auth/callback/google` (for example `http://localhost:5173/api/auth/callback/google`). Set both Google variables and make sure `BETTER_AUTH_URL` matches the browser's origin. New Google users are customers. An existing email/password user links Google from **Settings → Connect Google**; accounts are never linked automatically.
 
-Email/password authentication works without Google credentials. To enable Google sign-in:
+## Scripts
 
-1. Configure the Google Cloud OAuth consent screen and create a **Web application** OAuth client. If the app is in testing mode, add the intended Google accounts as test users.
-2. Register the authorized redirect URI `http://localhost:5173/api/auth/callback/google` for local development. For each deployment, register its actual HTTPS origin followed by `/api/auth/callback/google`.
-3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` or your deployment's secret configuration. Both must be set together. Keep the secret private and use separate OAuth credentials for separate environments.
-4. Ensure `BETTER_AUTH_URL` matches the browser origin and the registered redirect URI, then restart the app.
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Development server |
+| `npm test` | Unit and domain tests (Vitest) |
+| `npm run check` | Type check (svelte-check) |
+| `npm run build` | Production build |
+| `npm run test:ui` | Browser tests (Playwright) |
+| `npm run make-admin` | Make an existing account the admin of a new organization |
 
-The login and signup pages offer Google when it is configured. New Google users are customers; host access still requires the controlled operator procedure below. An existing email/password user must first sign in and use **Account → Connect Google** with a Google account using the same email. Accounts are never implicitly linked. Connecting Google does not verify an existing unverified LineFlow email address.
+## Project structure
 
-## Accounts and host access
+```
+src/
+  routes/            Pages (join, host, admin, account…) and the REST API under routes/api
+  lib/server/        Domain logic (queue-domain.ts, organization-domain.ts), MongoDB stores, auth, email
+  lib/client/        Browser helpers (API calls, alerts and sounds, image resizing)
+  lib/components/    Shared Svelte components
+  lib/brand.ts       Brand color rules (contrast check and theme variables)
+docs/                Backend notes, service timing, daily summaries, demo script
+scripts/             make-admin, Vercel environment helper
+```
 
-Use `/signup` to create an account or `/login` to sign in. Public signup creates a customer and cannot choose a role. `/host` requires the host role; customers receive HTTP 403.
+The domain functions take their stores as arguments, so the tests run them against in-memory stores and production runs them against MongoDB. Queue operations that must not race (joining, ticket numbers, calling next, one rating per visit) use atomic updates or transactions.
 
-Only a trusted operator with authorized database access may designate a host. Verify the account identity and authorization out of band, locate the exact account by its unique `_id` in the Better Auth `user` collection of the configured database, and update only that record's `role` field to `host` using Atlas Data Explorer or an authenticated `mongosh` session. Confirm exactly one intended record was updated and audit the change through the team's normal process. Do not expose this operation through public UI or give ordinary users database write access. Have the user log in again and verify `/host` access; revoke access by changing the role back to `customer` through the same controlled process.
+## REST API
 
-## Verification
+All responses are JSON. Errors look like `{ "error": { "code": "QUEUE_FULL", "message": "…" } }`.
 
-Run `npm test`, `npm run check`, and `npm run build`. With a configured database, manually create an account, log in, and verify that a customer is denied access to `/host`. With Google configured, test Google signup and login, explicit linking for an existing account, cancellation, a different-email linking attempt, and logout. Confirm a newly created Google user cannot access `/host`.
+**Queues**
 
-## Backend queue API
+| Method | Endpoint | Who | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/queues` | anyone | Admin: all org queues · host: assigned queues · others: public open queues |
+| `POST` | `/api/queues` | admin | Create a queue |
+| `GET` | `/api/queues/:id` | anyone | Staff: queue with called and waiting lists · others: summary and their own ticket |
+| `PATCH` | `/api/queues/:id` | host, admin | Update settings (admins also: name, visibility, who can join) |
+| `DELETE` | `/api/queues/:id` | admin | Delete the queue and its history |
+| `POST` | `/api/queues/:id/open` · `/pause` | host | Start or pause the line |
+| `POST` | `/api/queues/:id/close-admission` | host | Stop new joins for the rest of the day |
+| `POST` | `/api/queues/:id/close` | admin | Close the queue for good |
+| `PUT` | `/api/queues/:id/hosts` | admin | Assign hosts |
+| `GET` | `/api/queues/:id/daily-summaries` | host | Daily service summaries |
+| `POST` | `/api/queues/:id/join` | customer, guest | Join the line |
+| `POST` | `/api/queues/:id/next` | host | Call the next customer (FIFO) |
 
-The queue domain and SvelteKit API handlers are in `src/lib/server/` and `src/routes/api/`.
-Authentication is intentionally provided by the application session layer through
-`event.locals.user`; requests without an authenticated, verified user return `401` or `403`.
-Email verification delivery is not configured yet, so newly registered accounts cannot
-use these endpoints until a verification flow is implemented.
+**Tickets (entries)**
 
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `POST` | `/api/queues` | Create an open queue |
-| `POST` | `/api/queues/:queueId/open` | Reopen a paused queue |
-| `POST` | `/api/queues/:queueId/pause` | Pause a queue |
-| `POST` | `/api/queues/:queueId/close` | Permanently close a queue and active entries |
-| `PATCH` | `/api/queues/:queueId/settings` | Update queue settings |
-| `POST` | `/api/queues/:queueId/join` | Atomically join an open queue |
-| `DELETE` | `/api/entries/:entryId` | Leave the authenticated customer's entry |
-| `POST` | `/api/queues/:queueId/next` | Call the next FIFO customer |
-| `POST` | `/api/entries/:entryId/complete` | Complete a called entry |
-| `POST` | `/api/entries/:entryId/skip` | Skip a waiting or called entry |
+| Method | Endpoint | Who | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/entries/:id` | owner, staff | A ticket with its live position |
+| `DELETE` | `/api/entries/:id` | owner | Leave the line |
+| `POST` | `/api/entries/:id/start` | host | Start serving a called customer |
+| `POST` | `/api/entries/:id/complete` | host | Mark as served |
+| `POST` | `/api/entries/:id/remove` | host | Remove as `no_show` or `skipped` |
+| `POST` | `/api/entries/:id/rating` | owner | Rate a finished visit once (1–5 stars, optional comment) |
 
-The current `queueRepository` is an in-memory adapter so the domain can be exercised
-before the database work is complete. Replace it with the database adapter without
-changing the route handlers or domain functions. The production adapter must enforce
-the capacity check, one active entry per customer, ticket sequencing, and `next`
-operation atomically (using a transaction or conditional updates).
+**Organization**
+
+| Method | Endpoint | Who | Purpose |
+| --- | --- | --- | --- |
+| `GET` · `POST` · `PATCH` | `/api/organization` | staff | Read, register, or update name / logo / color / access |
+| `GET` · `POST` | `/api/organization/members` | admin | List or add hosts and admins |
+| `PATCH` · `DELETE` | `/api/organization/members/:userId` | admin | Change a role or remove someone |
+| `GET` · `POST` | `/api/organization/invitations` | admin | Invite by email |
+| `DELETE` | `/api/organization/invitations/:id` | admin | Revoke an invitation |
+| `GET` · `POST` | `/api/invitations/:token` | invitee | See or accept an invitation |
+| `POST` | `/api/organization/transfer-ownership` | owner | Make another admin the owner |
+| `POST` | `/api/organization/leave` | host, admin | Leave the organization |
+| `GET` | `/api/organizations/by-code/:code` | anyone | A business and its open queues, by organization code |
+
+Authentication (email/password, Google, email verification) is handled by Better Auth under `/api/auth/*`.
+
+## Deployment
+
+Vercel deploys the `production` branch to https://lineflow-rho.vercel.app. Every pull request and the `dev` branch get a preview deployment, which is behind Vercel's login. Changes go to `dev` first through a pull request, and `dev` is merged into `production` for releases.
+
+Environment variables live in Vercel (see `scripts/vercel-env.sh`). Previews use the `lineflow_dev` database; production uses `lineflow`. MongoDB transactions (used by the daily summaries) need Atlas or another replica set.
+
+## Documentation
+
+- [docs/BACKEND.md](docs/BACKEND.md): roles, organizations, invitations and the queue rules
+- [docs/HOST-TIMING.md](docs/HOST-TIMING.md) and [docs/QUEUE-DAILY-SUMMARIES.md](docs/QUEUE-DAILY-SUMMARIES.md): how service time is measured and estimated
+- [docs/DEMO.md](docs/DEMO.md): the presentation walkthrough
+- [PLAN.md](PLAN.md): the original project blueprint
