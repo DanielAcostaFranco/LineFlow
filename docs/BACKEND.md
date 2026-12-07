@@ -24,6 +24,17 @@ In server code, use `event.locals.membership` (`{ organizationId, role } | null`
 - `?redirectTo=/some/path` on `/login` or `/signup` is honoured (same-site paths only).
 - `/admin/*` requires an admin; `/host/*` requires a host or admin. Signed-out visitors are redirected to `/login?redirectTo=…`.
 - `/admin/+page.server.ts` already loads `organization`, `members`, `invitations` and `queues` for the admin UI.
+- The admin operations overview also loads aggregate ticket metrics for its own organization.
+  Today's counts use the organization's timezone and the relevant event time (join, call,
+  completion, no-show, skip, or leave). Average wait is join-to-call for valid calls today,
+  not service duration. Current waits include tickets joined before today. The dashboard
+  refreshes on request; it is not a live feed. Capacity usage counts waiting and called
+  tickets, and alerts flag 80% capacity or more, waits of 30 minutes or more, and waiting
+  queues without assigned hosts. Admins may still operate unassigned queues.
+- Average service time uses `queueDailySummaries`: a weighted mean of total service
+  seconds divided by timed completions for visits joining on each queue's current
+  business date. Untimed visits do not contribute. A missing queue summary makes the
+  average unavailable rather than presenting a partial organization-wide result.
 
 ## Creating the first admin
 

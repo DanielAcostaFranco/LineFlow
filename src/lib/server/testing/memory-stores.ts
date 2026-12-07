@@ -1,5 +1,6 @@
 import type { UserRole } from '../schemas/user';
-import { QueueError, type Actor, type EntryCounts, type QueueEntry, type QueueRecord, type QueueRepository } from '../queue-domain';
+import type { QueueDailySummary } from '../queue-daily-summaries';
+import { QueueError, type Actor, type AdminMetricRow, type EntryCounts, type QueueEntry, type QueueRecord, type QueueRepository } from '../queue-domain';
 import type {
   DirectoryUser, InvitationRecord, MemberRecord, OrganizationDeps, OrganizationRecord, OrganizationRepository, UserDirectory
 } from '../organization-domain';
@@ -12,10 +13,16 @@ export function createMemoryDeps() {
   const members = new Map<string, MemberRecord>();
   const invitations = new Map<string, InvitationRecord>();
   const users = new Map<string, DirectoryUser>();
+  const dailySummaries = new Map<string, QueueDailySummary>();
   const copy = <T>(value: T): T => structuredClone(value);
   const isActive = (entry: QueueEntry) => entry.status === 'waiting' || entry.status === 'called';
 
   const queueRepo: QueueRepository = {
+    async listAdminDailySummaries(organizationId, days) {
+      return [...dailySummaries.values()].filter((summary) =>
+        summary.organizationId === organizationId &&
+        days.some((day) => day.queueId === summary.queueId && day.businessDate === summary.businessDate)).map(copy);
+    },
     async createQueue(queue) { queues.set(queue.id, copy(queue)); },
     async getQueue(id) { return copy(queues.get(id) ?? null); },
     async updateQueue(queue) { queues.set(queue.id, copy(queue)); },
@@ -49,6 +56,34 @@ export function createMemoryDeps() {
         result[entry.queueId][entry.status as 'waiting' | 'called']++;
       }
       return result;
+    },
+    async aggregateAdminMetrics(queueIds, start, end) {
+      const rows = new Map<string, AdminMetricRow>();
+      const inPeriod = (value?: string) => value !== undefined && value >= start && value <= end;
+      for (const entry of entries.values()) {
+        if (!queueIds.includes(entry.queueId)) continue;
+        let row = rows.get(entry.queueId);
+        if (!row) {
+          row = { queueId: entry.queueId, waiting: 0, called: 0, oldestWaitingAt: null, joinedToday: 0,
+            completedToday: 0, noShowToday: 0, skippedToday: 0, leftToday: 0, waitMilliseconds: 0, waitSamples: 0 };
+          rows.set(entry.queueId, row);
+        }
+        if (entry.status === 'waiting') {
+          row.waiting++;
+          if (entry.joinedAt <= end && (!row.oldestWaitingAt || entry.joinedAt < row.oldestWaitingAt)) row.oldestWaitingAt = entry.joinedAt;
+        }
+        if (entry.status === 'called') row.called++;
+        if (inPeriod(entry.joinedAt)) row.joinedToday++;
+        if (inPeriod(entry.completedAt)) row.completedToday++;
+        if (inPeriod(entry.noShowAt)) row.noShowToday++;
+        if (inPeriod(entry.skippedAt)) row.skippedToday++;
+        if (inPeriod(entry.leftAt)) row.leftToday++;
+        if (inPeriod(entry.calledAt)) {
+          const duration = Date.parse(entry.calledAt!) - Date.parse(entry.joinedAt);
+          if (Number.isFinite(duration) && duration >= 0) { row.waitMilliseconds += duration; row.waitSamples++; }
+        }
+      }
+      return [...rows.values()];
     },
     async listEntries(queueId) { return [...entries.values()].filter((e) => e.queueId === queueId).map(copy); },
     async getEntry(id) { return copy(entries.get(id) ?? null); },
@@ -125,5 +160,5 @@ export function createMemoryDeps() {
     };
   }
 
-  return { deps, addUser, actorFor, users, entries, invitations };
+  return { deps, addUser, actorFor, users, entries, invitations, dailySummaries };
 }

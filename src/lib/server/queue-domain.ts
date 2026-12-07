@@ -105,6 +105,20 @@ export interface EntryCounts {
   called: number;
 }
 
+export interface AdminMetricRow {
+  queueId: string;
+  waiting: number;
+  called: number;
+  oldestWaitingAt: string | null;
+  joinedToday: number;
+  completedToday: number;
+  noShowToday: number;
+  skippedToday: number;
+  leftToday: number;
+  waitMilliseconds: number;
+  waitSamples: number;
+}
+
 export interface QueueRepository {
   getDailySummaries?(queueId: string): Promise<QueueDailySummary[]>;
   getServiceEstimate?(queueId: string): Promise<number>;
@@ -120,6 +134,8 @@ export interface QueueRepository {
   /** Atomically reserves the next ticket number for `day`, restarting at 1 on a new day. */
   claimTicketNumber(queueId: string, day: string): Promise<number>;
   countActiveEntries(queueIds: string[]): Promise<Record<string, EntryCounts>>;
+  aggregateAdminMetrics(queueIds: string[], start: string, end: string): Promise<AdminMetricRow[]>;
+  listAdminDailySummaries(organizationId: string, days: { queueId: string; businessDate: string }[]): Promise<QueueDailySummary[]>;
   listEntries(queueId: string): Promise<QueueEntry[]>;
   getEntry(entryId: string): Promise<QueueEntry | null>;
   /** Must reject a second active (waiting/called) entry for the same customer and queue. */

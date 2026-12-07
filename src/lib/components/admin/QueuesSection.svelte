@@ -151,9 +151,14 @@
                   <p class="text-sm text-muted">{queue.visibility === 'private' ? 'Private link only' : 'Public'} · {accessLabel(queue)} · ~{queue.averageServiceMinutes} min each</p>
                 </div>
                 <div class="flex items-center gap-3">
-                  <span class="text-sm tabular-nums"><strong>{queue.waitingCount}</strong> / {queue.capacity} waiting</span>
+                  <span class="text-sm tabular-nums"><strong>{queue.waitingCount}</strong> waiting · {queue.calledCount} called · {queue.waitingCount + queue.calledCount} / {queue.capacity} capacity</span>
                   <StatusBadge label={statusLabels[queue.status]} />
                 </div>
+              </div>
+              <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-sage" role="progressbar"
+                aria-label="{queue.name} capacity used" aria-valuemin="0" aria-valuemax={queue.capacity}
+                aria-valuenow={Math.min(queue.capacity, queue.waitingCount + queue.calledCount)}>
+                <div class="h-full rounded-full bg-action" style:width={`${Math.min(100, (queue.waitingCount + queue.calledCount) / queue.capacity * 100)}%`}></div>
               </div>
               {#if settingsId === queue.id}
                 <div class="mt-3 rounded-control border border-line p-3">
