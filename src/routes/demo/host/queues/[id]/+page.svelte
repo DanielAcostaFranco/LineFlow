@@ -9,7 +9,7 @@
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import { fetchQueueDetail, changeHostQueue, refreshHostDetail, hostSession, type QueueDetail } from '#lib/mock-host.svelte.ts';
   import type { HostAction } from '#lib/mock-host-timing.ts';
-  import { MIN_SAMPLES, businessDate, elapsedLabel, freezeCutoff, serviceAverage } from '#lib/service-timing.ts';
+  import { MIN_SAMPLES, businessDate, elapsedLabel, freezeCutoff, roundMinutes, serviceAverage } from '#lib/service-timing.ts';
 
   let detail = $state<QueueDetail | null>(null);
   let loading = $state(true);
@@ -130,7 +130,7 @@
       {#if average && schedule}
         <section class="rounded-control border border-line bg-white p-5" aria-labelledby="average-heading">
           <h2 id="average-heading" class="font-medium">{average.measured ? 'Measured average' : 'Initial estimate'}</h2>
-          <p class="mt-3 text-3xl font-medium tabular-nums">{average.minutes.toFixed(1)} <span class="text-base text-muted">min / customer</span></p>
+          <p class="mt-3 text-3xl font-medium tabular-nums">{roundMinutes(average.minutes)} <span class="text-base text-muted">min / customer</span></p>
           <p class="mt-2 text-sm text-muted">{average.count} completed services{average.measured ? ' · latest 20' : ` · ${MIN_SAMPLES} needed for a measured average`}.</p>
           <p class="mt-2 text-sm text-muted">{average.measured ? 'Calculated from service start and completion.' : 'Starting estimate configured by your admin.'}</p>
         </section>
@@ -139,7 +139,7 @@
           <p class="mt-3 text-3xl font-medium tabular-nums">{time(schedule.cutoffAt)}</p>
           <p class="mt-2 text-sm">Business closes {time(schedule.closesAt)}</p>
           <p class="mt-1 text-sm text-muted">{detail.timing.timeZone}</p>
-          <p class="mt-3 text-sm text-muted">{schedule.averageMinutes.toFixed(1)} minutes before closing. Fixed when the queue starts; updated averages apply next day.</p>
+          <p class="mt-3 text-sm text-muted">{roundMinutes(schedule.averageMinutes)} minutes before closing. Fixed when the queue starts; updated averages apply next day.</p>
           <p class="mt-3 text-sm text-muted">This cutoff does not account for the existing line.</p>
         </section>
       {/if}
