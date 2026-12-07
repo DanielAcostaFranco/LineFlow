@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { businessDate } from '#lib/service-timing.ts';
+  import { businessDate, roundMinutes } from '#lib/service-timing.ts';
   import type { QueueDailySummary } from '#lib/server/queue-daily-summaries.ts';
   import { onMount, tick } from 'svelte';
   import { resolve } from '$app/paths';
@@ -302,7 +302,7 @@
         <ul class="mt-3 divide-y divide-line text-sm">
           {#each detail.ratings.recent as r (r.ratedAt + r.ticketCode)}
             <li class="py-2">
-              <span class="text-action" aria-label="{r.stars} out of 5 stars">{'★'.repeat(r.stars)}<span class="text-line">{'★'.repeat(5 - r.stars)}</span></span>
+              <span class="text-action" role="img" aria-label="{r.stars} out of 5 stars">{'★'.repeat(r.stars)}<span class="text-line">{'★'.repeat(5 - r.stars)}</span></span>
               <span class="ml-1 text-muted tabular-nums">{r.ticketCode}</span>
               {#if r.comment}<p class="mt-1 break-words">“{r.comment}”</p>{/if}
             </li>
@@ -317,8 +317,7 @@
 
     <section aria-labelledby="average-heading" class="rounded-control border border-line bg-white p-5">
       <h2 id="average-heading" class="font-medium">Estimated service time</h2>
-      <p class="mt-3 text-3xl font-medium tabular-nums">{queue.averageServiceMinutes.toFixed(1)} <span class="text-base text-muted">min / customer</span></p>
-      <p class="mt-3 text-3xl font-medium tabular-nums">{(Math.round(queue.averageServiceMinutes * 10) / 10)} <span class="text-base text-muted">min / customer</span></p>
+      <p class="mt-3 text-3xl font-medium tabular-nums">{roundMinutes(queue.estimatedServiceMinutes)} <span class="text-base text-muted">min / customer</span></p>
       <p class="mt-2 text-sm text-muted">
         {(summary?.timedServiceCount ?? 0) >= 3 ? 'Based on today’s completed services.'
           : summary?.estimateSourceDate ? `Using the average from ${summary.estimateSourceDate} until 3 services finish today.`
