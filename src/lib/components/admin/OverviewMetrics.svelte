@@ -1,3 +1,4 @@
+
 <script lang="ts">
   import { invalidateAll } from '$app/navigation';
   import Button from '#lib/components/Button.svelte';
