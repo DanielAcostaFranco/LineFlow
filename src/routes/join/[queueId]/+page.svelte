@@ -335,7 +335,7 @@
         <div class="mt-4"><FormAlert {message} /></div>
         <Button class="mt-4 w-full" loading={switching} loadingLabel="Signing out…" onclick={switchAccount}>Use another account</Button>
       {:else if (queue.customerAccess === 'verified_account' || queue.customerAccess === 'organization_email') && !user.emailVerified}
-        <p class="mt-6 rounded-control border border-amber-300 bg-amber-50 p-4 text-sm">This line requires a verified email. Check your inbox for the verification link.</p>
+        <p class="mt-6 rounded-control border border-amber-300 bg-amber-50 p-4 text-sm">This line requires a verified email. Check your inbox for the verification link. Not there? Check your spam folder.</p>
       {:else}
         <div class="mt-6"><FormAlert {message} /></div>
         <Button class="mt-4 w-full" loading={pending} loadingLabel="Joining…" onclick={() => join()}>Join as {user.name || user.email}</Button>
