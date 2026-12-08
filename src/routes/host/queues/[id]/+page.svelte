@@ -133,8 +133,9 @@
     catch { /* closed the share sheet */ }
   }
 
-  // ---- Close (admins only, permanent) ----
+  // ---- Close (admins only) and reopen (admins only, e.g. after closing by accident) ----
   let closeDialog = $state<ConfirmDialog>();
+  let reopenDialog = $state<ConfirmDialog>();
 
   // ---- Settings ----
   // svelte-ignore state_referenced_locally
@@ -172,13 +173,23 @@
 <header class="mt-2 flex flex-wrap items-center justify-between gap-3">
   <div class="flex flex-wrap items-center gap-3">
     <h1 class="text-3xl font-medium tracking-tight">{queue.name}</h1>
-    <StatusBadge label={statusLabels[queue.status]} />
+    <StatusBadge label={queue.status !== 'closed' && admissionEnded ? 'Closed for today' : statusLabels[queue.status]} />
     {#if queue.visibility === 'private'}<span class="text-sm text-muted">Private</span>{/if}
   </div>
-  {#if queue.status !== 'closed'}
+  {#if queue.status === 'closed'}
+    {#if detail.canAdminister}
+      <div class="flex flex-wrap gap-2" role="group" aria-label="Queue status">
+        <Button disabled={busy || !online || stale} onclick={() => reopenDialog?.open()}>Reopen</Button>
+      </div>
+    {/if}
+  {:else}
     <div class="flex flex-wrap gap-2" role="group" aria-label="Queue status">
-      <Button variant={queue.status === 'open' ? 'secondary' : 'primary'} disabled={busy || !online || stale || admissionEnded || queue.status === 'open'}
-        onclick={() => act(post(`/api/queues/${queue.id}/open`), 'Queue started. Customers can join.')}>Start</Button>
+      {#if admissionEnded && detail.canAdminister}
+        <Button disabled={busy || !online || stale} onclick={() => reopenDialog?.open()}>Reopen</Button>
+      {:else}
+        <Button variant={queue.status === 'open' ? 'secondary' : 'primary'} disabled={busy || !online || stale || admissionEnded || queue.status === 'open'}
+          onclick={() => act(post(`/api/queues/${queue.id}/open`), 'Queue started. Customers can join.')}>Start</Button>
+      {/if}
       <Button variant="secondary" disabled={busy || !online || stale || queue.status !== 'open'}
         onclick={() => act(post(`/api/queues/${queue.id}/pause`), 'Queue paused. No new customers can join.')}>Pause</Button>
       <Button variant="secondary" disabled={busy || !online || stale || admissionEnded}
@@ -190,8 +201,8 @@
   {/if}
 </header>
 <p class="mt-1 text-sm text-muted">
-  {queue.status === 'closed' ? 'This queue is closed for good.'
-    : admissionEnded ? 'Admission closed for today. Existing tickets can still be served.'
+  {queue.status === 'closed' ? (detail.canAdminister ? 'This queue is closed. Closed by mistake? Reopen it so customers can join again.' : 'This queue is closed. Only an admin can reopen it.')
+    : admissionEnded ? `Admission closed for today. Existing tickets can still be served. ${detail.canAdminister ? 'Closed by mistake? Reopen it.' : 'Only an admin can reopen it today.'}`
     : queue.status === 'open' ? 'Accepting new customers.'
     : 'Paused: no new customers can join. People in line keep their place and you can keep calling them.'}
 </p>
@@ -351,9 +362,15 @@
 </dialog>
 
 <ConfirmDialog bind:this={closeDialog} title="Close this queue for good?"
-  message="Everyone still in line loses their ticket and the queue can’t be reopened. To stop new joins for today, use Close admission instead."
+  message="Everyone still in line loses their ticket. An admin can reopen the queue later, but those tickets stay closed. To stop new joins for today, use Close admission instead."
   confirmLabel="Close queue" onconfirm={() => act(post(`/api/queues/${queue.id}/close`), 'Queue closed.')} />
 
+<ConfirmDialog bind:this={reopenDialog} title="Reopen this queue?"
+  message={queue.status === 'closed'
+    ? 'The queue opens again and new customers can join. Tickets that were closed stay closed; those customers can join again with a new ticket.'
+    : 'Admission opens again for today and new customers can join. Everyone already in line keeps their place.'}
+  confirmLabel="Reopen queue" onconfirm={() => act(post(`/api/queues/${queue.id}/reopen`), 'Queue reopened. Customers can join.')} />
+
 <ConfirmDialog bind:this={admissionDialog} title="Close admission for today?"
-  message="New customers cannot join until tomorrow. You can keep serving everyone already in line."
+  message="New customers cannot join until tomorrow (only an admin can reopen it today). You can keep serving everyone already in line."
   confirmLabel="Close admission" onconfirm={() => act(post(`/api/queues/${queue.id}/close-admission`), 'Admission closed. Existing tickets are kept.')} />

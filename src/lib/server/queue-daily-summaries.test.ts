@@ -9,6 +9,15 @@ const visit = (id: string, minutes: number, day = '03'): QueueEntry => ({
   serviceStartedAt: `2026-12-${day}T16:15:00Z`, completedAt: new Date(Date.parse(`2026-12-${day}T16:15:00Z`) + minutes * 60000).toISOString()
 });
 describe('daily summaries', () => {
+  it('goes back to a draft for today when an admin reopens the queue the same day', () => {
+    const yesterday = [visit('a', 6), visit('b', 9), visit('c', 12)];
+    const today = [...yesterday, visit('d', 4, '04')];
+    const closed = buildDailySummaries({ ...queue, status: 'paused', admissionClosedOn: '2026-12-04' }, today, [], now);
+    expect(closed[1]).toMatchObject({ status: 'finalized', totalPeopleServed: 1, openingEstimateSeconds: 540 });
+    const reopened = buildDailySummaries(queue, today, closed, now);
+    expect(reopened[1]).toMatchObject({ status: 'draft', finalizedAt: null, totalPeopleServed: 1, openingEstimateSeconds: 540, estimateSourceDate: '2026-12-03' });
+    expect(estimateFromSummaries(queue, today, reopened, now)).toBe(9);
+  });
   it('seeds tomorrow from the actual whole-day mean, not a fixed 20 minutes', () => {
     const entries = [visit('a', 6), visit('b', 9), visit('c', 12)];
     const summaries = buildDailySummaries(queue, entries, [], now);

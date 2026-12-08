@@ -387,8 +387,9 @@ export async function transitionQueue(deps: Deps, actor: Actor, queueId: string,
   const queue = requireQueue(await deps.queues.getQueue(queueId));
   if (status === 'closed') assertQueueAdmin(actor, queue);
   else assertCanHost(actor, queue);
+  // Starting a closed (or closed-for-today) queue again is a reopen, which only admins may do.
+  if (status === 'open' && needsReopen(queue)) return await reopenQueue(deps, actor, queueId);
   if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'A closed queue cannot be changed.');
-  if (status === 'open' && queue.admissionClosedOn === businessDate(Date.now(), queue.timezone)) throw new QueueError(409, 'ADMISSION_CLOSED', 'Admission is closed for today.');
   if (status === queue.status) return queue;
   const timestamp = now();
   const next = { ...queue, status, updatedAt: timestamp };
@@ -399,6 +400,28 @@ export async function transitionQueue(deps: Deps, actor: Actor, queueId: string,
       }
     }
   }
+  await deps.queues.updateQueue(next);
+  return next;
+}
+
+/** Closed for good, or admission closed for today: only an admin can open it again. */
+function needsReopen(queue: QueueRecord): boolean {
+  return queue.status === 'closed' || queue.admissionClosedOn === businessDate(Date.now(), queue.timezone);
+}
+
+/**
+ * Admin: open a closed (or closed-for-today) queue again, e.g. after closing it by accident.
+ * Tickets the close ended stay closed; new customers can join and ticket numbers continue today's sequence.
+ */
+export async function reopenQueue(deps: Deps, actor: Actor, queueId: string): Promise<QueueRecord> {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  assertCanHost(actor, queue);
+  if (!isOrganizationAdmin(actor, queue.organizationId)) {
+    throw new QueueError(403, 'REOPEN_ADMIN_ONLY', 'Only an organization admin can reopen a closed queue. Ask an admin to reopen it.');
+  }
+  if (!needsReopen(queue)) throw new QueueError(409, 'QUEUE_NOT_CLOSED', 'This queue is not closed.');
+  const { admissionClosedOn: _cleared, ...rest } = queue;
+  const next: QueueRecord = { ...rest, status: 'open', updatedAt: now() };
   await deps.queues.updateQueue(next);
   return next;
 }
