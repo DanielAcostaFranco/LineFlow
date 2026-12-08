@@ -28,7 +28,7 @@
 <div role="status" class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-control border border-amber-300 bg-amber-50 p-4 text-sm">
   <p>
     <strong class="font-medium">Verify your email.</strong>
-    We sent a link to <span class="break-all">{email}</span>.
+    We sent a link to <span class="break-all">{email}</span>. Not there? Check your spam folder.
     {#if status === 'sent'}New link sent.{:else if status === 'error'}<span class="text-red-800">{message}</span>{/if}
   </p>
   <button type="button" class="min-h-11 shrink-0 underline underline-offset-4 disabled:opacity-50" onclick={resend} disabled={status === 'sending'}>
