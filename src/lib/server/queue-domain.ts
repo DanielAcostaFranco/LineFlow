@@ -1,3 +1,4 @@
+import type { MetricsVisit } from '../metrics-report';
 import type { QueueDailySummary } from './queue-daily-summaries';
 import { businessDate } from '../service-timing';
 import { randomUUID } from 'node:crypto';
@@ -136,6 +137,8 @@ export interface QueueRepository {
   countActiveEntries(queueIds: string[]): Promise<Record<string, EntryCounts>>;
   aggregateAdminMetrics(queueIds: string[], start: string, end: string): Promise<AdminMetricRow[]>;
   listAdminDailySummaries(organizationId: string, days: { queueId: string; businessDate: string }[]): Promise<QueueDailySummary[]>;
+  /** Visits (timestamps only, no customer data) that joined these queues in [start, end). ISO strings. */
+  listVisitsJoinedBetween(queueIds: string[], start: string, end: string): Promise<MetricsVisit[]>;
   listEntries(queueId: string): Promise<QueueEntry[]>;
   getEntry(entryId: string): Promise<QueueEntry | null>;
   /** Must reject a second active (waiting/called) entry for the same customer and queue. */

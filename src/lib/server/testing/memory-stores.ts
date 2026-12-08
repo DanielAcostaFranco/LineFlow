@@ -57,6 +57,12 @@ export function createMemoryDeps() {
       }
       return result;
     },
+    async listVisitsJoinedBetween(queueIds, start, end) {
+      return [...entries.values()]
+        .filter((entry) => queueIds.includes(entry.queueId) && entry.joinedAt >= start && entry.joinedAt < end)
+        .map(({ queueId, status, joinedAt, calledAt, serviceStartedAt, completedAt, noShowAt, skippedAt, leftAt }) =>
+          ({ queueId, status, joinedAt, calledAt, serviceStartedAt, completedAt, noShowAt, skippedAt, leftAt }));
+    },
     async aggregateAdminMetrics(queueIds, start, end) {
       const rows = new Map<string, AdminMetricRow>();
       const inPeriod = (value?: string) => value !== undefined && value >= start && value <= end;
