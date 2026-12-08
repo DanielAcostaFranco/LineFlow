@@ -122,11 +122,13 @@ All responses are JSON. Errors look like `{ "error": { "code": "QUEUE_FULL", "me
 | Method | Endpoint | Who | Purpose |
 | --- | --- | --- | --- |
 | `GET` · `POST` · `PATCH` | `/api/organization` | staff | Read, register, or update name / logo / color / access |
-| `GET` · `POST` | `/api/organization/members` | admin | List or add hosts and admins |
+| `GET` | `/api/organization/members` | admin | List hosts and admins |
 | `PATCH` · `DELETE` | `/api/organization/members/:userId` | admin | Change a role or remove someone |
-| `GET` · `POST` | `/api/organization/invitations` | admin | Invite by email |
+| `GET` · `POST` | `/api/organization/invitations` | admin | Invite by email (with or without an account; they join only after accepting) |
 | `DELETE` | `/api/organization/invitations/:id` | admin | Revoke an invitation |
 | `GET` · `POST` | `/api/invitations/:token` | invitee | See or accept an invitation |
+| `GET` | `/api/account/invitations` | signed-in | My pending invitations (verified email) |
+| `POST` | `/api/account/invitations/:id/accept` · `/decline` | invitee | Accept or decline one from Settings |
 | `POST` | `/api/organization/transfer-ownership` | owner | Make another admin the owner |
 | `POST` | `/api/organization/leave` | host, admin | Leave the organization |
 | `GET` | `/api/organizations/by-code/:code` | anyone | A business and its open queues, by organization code |

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { imageProblem } from '../images';
 import { assertValidProfileUpdate } from './auth/profile-policy';
-import { addMember, changeMemberRole, createOrganization, getMyOrganization, prepareAccountDeletion, updateOrganization } from './organization-domain';
+import { changeMemberRole, createOrganization, getMyOrganization, prepareAccountDeletion, updateOrganization } from './organization-domain';
+import { inviteAndAccept } from './testing/invite-and-accept';
 import { createQueue, getQueueDetail, joinQueue, transitionQueue } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
@@ -45,7 +46,7 @@ describe('business logo', () => {
 	});
 
 	it('is admin-only', async () => {
-		await addMember(world.deps, await actor('ana'), { email: 'hal@example.com' });
+		await inviteAndAccept(world.deps, await actor('ana'), { email: 'hal@example.com' });
 		await expect(updateOrganization(world.deps, await actor('hal'), { logo: tinyPng })).rejects.toMatchObject({ status: 403 });
 	});
 });
@@ -61,7 +62,7 @@ describe('business name', () => {
 
 	it('rejects names that are too short, and hosts', async () => {
 		await expect(updateOrganization(world.deps, await actor('ana'), { name: 'A' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-		await addMember(world.deps, await actor('ana'), { email: 'hal@example.com' });
+		await inviteAndAccept(world.deps, await actor('ana'), { email: 'hal@example.com' });
 		await expect(updateOrganization(world.deps, await actor('hal'), { name: 'Hal’s place' })).rejects.toMatchObject({ status: 403 });
 	});
 });
@@ -94,7 +95,7 @@ describe('account deletion', () => {
 	});
 
 	it('removes a host from the organization and its queues', async () => {
-		await addMember(world.deps, await actor('ana'), { email: 'hal@example.com' });
+		await inviteAndAccept(world.deps, await actor('ana'), { email: 'hal@example.com' });
 		const queue = await createQueue(world.deps, await actor('ana'), { name: 'Advising', capacity: 5, hostIds: ['hal'] });
 		await prepareAccountDeletion(world.deps, 'hal');
 		expect(await world.deps.organizations.getActiveMembership('hal')).toBeNull();
@@ -102,14 +103,14 @@ describe('account deletion', () => {
 	});
 
 	it('hands ownership to another admin', async () => {
-		await addMember(world.deps, await actor('ana'), { email: 'bo@example.com', role: 'admin' });
+		await inviteAndAccept(world.deps, await actor('ana'), { email: 'bo@example.com', role: 'admin' });
 		await prepareAccountDeletion(world.deps, 'ana');
 		const overview = await getMyOrganization(world.deps, await actor('bo'));
 		expect(overview.organization).toMatchObject({ ownerId: 'bo', status: 'active' });
 	});
 
 	it('refuses while only hosts would remain', async () => {
-		await addMember(world.deps, await actor('ana'), { email: 'hal@example.com' });
+		await inviteAndAccept(world.deps, await actor('ana'), { email: 'hal@example.com' });
 		await expect(prepareAccountDeletion(world.deps, 'ana')).rejects.toMatchObject({ code: 'OWNER_HAS_TEAM' });
 		expect(await world.deps.organizations.getActiveMembership('ana')).not.toBeNull();
 		await changeMemberRole(world.deps, await actor('ana'), 'hal', { role: 'admin' });

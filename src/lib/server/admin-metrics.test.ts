@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createOrganization, addMember } from './organization-domain';
+import { createOrganization } from './organization-domain';
+import { inviteAndAccept } from './testing/invite-and-accept';
 import { createQueue, type QueueEntry } from './queue-domain';
 import { getAdminMetrics, getMetricsReport } from './admin-metrics';
 import { createMemoryDeps } from './testing/memory-stores';
@@ -9,7 +10,7 @@ async function setup() {
   const world = createMemoryDeps();
   for (const id of ['ana', 'hal', 'zed']) world.addUser(id);
   await createOrganization(world.deps, await world.actorFor('ana'), { name: 'Our org', timezone: 'America/Denver' });
-  await addMember(world.deps, await world.actorFor('ana'), { email: 'hal@example.com', role: 'host' });
+  await inviteAndAccept(world.deps, await world.actorFor('ana'), { email: 'hal@example.com', role: 'host' });
   const queue = await createQueue(world.deps, await world.actorFor('ana'), { name: 'Our queue', capacity: 10 });
   await createOrganization(world.deps, await world.actorFor('zed'), { name: 'Other org', timezone: 'America/Denver' });
   const other = await createQueue(world.deps, await world.actorFor('zed'), { name: 'Other queue', capacity: 10 });
