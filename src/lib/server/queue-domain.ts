@@ -105,6 +105,20 @@ export interface EntryCounts {
   called: number;
 }
 
+export interface AdminMetricRow {
+  queueId: string;
+  waiting: number;
+  called: number;
+  oldestWaitingAt: string | null;
+  joinedToday: number;
+  completedToday: number;
+  noShowToday: number;
+  skippedToday: number;
+  leftToday: number;
+  waitMilliseconds: number;
+  waitSamples: number;
+}
+
 export interface QueueRepository {
   getDailySummaries?(queueId: string): Promise<QueueDailySummary[]>;
   getServiceEstimate?(queueId: string): Promise<number>;
@@ -120,6 +134,8 @@ export interface QueueRepository {
   /** Atomically reserves the next ticket number for `day`, restarting at 1 on a new day. */
   claimTicketNumber(queueId: string, day: string): Promise<number>;
   countActiveEntries(queueIds: string[]): Promise<Record<string, EntryCounts>>;
+  aggregateAdminMetrics(queueIds: string[], start: string, end: string): Promise<AdminMetricRow[]>;
+  listAdminDailySummaries(organizationId: string, days: { queueId: string; businessDate: string }[]): Promise<QueueDailySummary[]>;
   listEntries(queueId: string): Promise<QueueEntry[]>;
   getEntry(entryId: string): Promise<QueueEntry | null>;
   /** Must reject a second active (waiting/called) entry for the same customer and queue. */
@@ -647,6 +663,17 @@ export async function advanceNext(deps: Deps, actor: Actor, queueId: string): Pr
   return updated;
 }
 
+/** Starts timing only once the customer is actually being attended. */
+export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
+  const entry = requireEntry(await deps.queues.getEntry(entryId));
+  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
+  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only called customers can start service.');
+  if (entry.serviceStartedAt) return entry;
+  const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
+  await deps.queues.updateEntry(updated);
+  return requireEntry(await deps.queues.getEntry(entryId));
+}
+
 // ---------------------------------------------------------------------------
 // Service timing (server-authoritative)
 // ---------------------------------------------------------------------------
@@ -674,17 +701,6 @@ export function serviceTiming(entries: QueueEntry[], initialMinutes: number) {
     ? samples.reduce((sum, sample) => sum + (sample.endedAt - sample.startedAt) / 60_000, 0) / samples.length
     : initialMinutes;
   return { averageMinutes, measured, sampleCount: samples.length, completedCount: entries.filter((e) => e.status === 'completed').length };
-}
-
-/** Starts timing only once the customer is actually being attended. */
-export async function startService(deps: Deps, actor: Actor, entryId: string): Promise<QueueEntry> {
-  const entry = requireEntry(await deps.queues.getEntry(entryId));
-  assertCanHost(actor, requireQueue(await deps.queues.getQueue(entry.queueId)));
-  if (entry.status !== 'called') throw new QueueError(409, 'INVALID_ENTRY_TRANSITION', 'Only called customers can start service.');
-  if (entry.serviceStartedAt) return entry;
-  const updated = { ...entry, serviceStartedAt: now(), handledBy: actor.id };
-  await deps.queues.updateEntry(updated);
-  return requireEntry(await deps.queues.getEntry(entryId));
 }
 
 /** Marks a called customer as served. */

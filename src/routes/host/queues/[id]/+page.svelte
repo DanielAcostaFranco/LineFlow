@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { businessDate } from '#lib/service-timing.ts';
+  import type { QueueDailySummary } from '#lib/server/queue-daily-summaries.ts';
   import { onMount, tick } from 'svelte';
   import { resolve } from '$app/paths';
   import Button from '#lib/components/Button.svelte';
@@ -6,8 +8,6 @@
   import FormAlert from '#lib/components/FormAlert.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import TextField from '#lib/components/TextField.svelte';
-  import { businessDate } from '#lib/service-timing.ts';
-  import type { QueueDailySummary } from '#lib/server/queue-daily-summaries.ts';
   import { loadSoundPreference, newArrivals, playChime, saveSoundPreference, unlockSound } from '#lib/client/join-chime.ts';
   import { elapsedLabel, HostApiError, hostRequest, waitedLabel, type HostEntry, type HostQueueDetail } from '#lib/client/host-api.ts';
 
@@ -20,6 +20,13 @@
   // svelte-ignore state_referenced_locally
   let clockOffset = Date.parse(detail.serverTime) - Date.now();
   let now = $state(Date.now() + clockOffset);
+  // svelte-ignore state_referenced_locally
+  let summaries = $state<QueueDailySummary[]>(data.summaries);
+  let stale = $state(false);
+  let admissionDialog = $state<ConfirmDialog>();
+  let today = $derived(businessDate(now, detail.queue.timezone));
+  let summary = $derived(summaries.find((item) => item.businessDate === today));
+  let admissionEnded = $derived(detail.queue.admissionClosedOn === today);
   let online = $state(true);
   let busy = $state(false);
   let error = $state('');
@@ -27,13 +34,6 @@
 
   const statusLabels = { open: 'Open', paused: 'Paused', closed: 'Closed' };
   let queue = $derived(detail.queue);
-  // Daily summaries (Laulin's estimate): today's summary says where the estimate comes from.
-  // svelte-ignore state_referenced_locally
-  let summaries = $state<QueueDailySummary[]>(data.summaries as QueueDailySummary[]);
-  let today = $derived(businessDate(now, queue.timezone));
-  let summary = $derived(summaries.find((s) => s.businessDate === today));
-  let admissionEnded = $derived(queue.admissionClosedOn === today);
-  let closeAdmissionDialog = $state<ConfirmDialog>();
   let slotsFull = $derived(detail.called.length >= queue.serviceSlots);
 
   // Chime when someone new joins. Ids already on screen at load don't count.
@@ -59,26 +59,28 @@
         hostRequest<HostQueueDetail>('GET', `/api/queues/${queue.id}`),
         hostRequest<{ summaries: QueueDailySummary[] }>('GET', `/api/queues/${queue.id}/daily-summaries`)
       ]);
+      if (!Array.isArray(next.called) || !Array.isArray(next.waiting)) throw new Error('Queue access changed.');
+      summaries = daily.summaries;
+      stale = false;
       clockOffset = Date.parse(next.serverTime) - Date.now();
       detail = next;
       noticeArrivals(next.waiting);
-      summaries = daily.summaries;
     } catch {
-      // Keep showing the last known state; the next tick retries.
+      stale = true;
     }
   }
 
   async function act(run: () => Promise<unknown>, done: string) {
-    if (busy) return;
+    if (busy || stale) return;
     busy = true;
     error = '';
     try {
       await run();
-      await refresh();
       announcement = done;
     } catch (e) {
       error = e instanceof HostApiError ? e.message : 'Couldn’t save that change. Try again.';
     } finally {
+      await refresh();
       busy = false;
     }
   }
@@ -175,24 +177,26 @@
   </div>
   {#if queue.status !== 'closed'}
     <div class="flex flex-wrap gap-2" role="group" aria-label="Queue status">
-      <Button variant={queue.status === 'open' ? 'secondary' : 'primary'} disabled={busy || !online || queue.status === 'open' || admissionEnded}
+      <Button variant={queue.status === 'open' ? 'secondary' : 'primary'} disabled={busy || !online || stale || admissionEnded || queue.status === 'open'}
         onclick={() => act(post(`/api/queues/${queue.id}/open`), 'Queue started. Customers can join.')}>Start</Button>
-      <Button variant="secondary" disabled={busy || !online || queue.status !== 'open'}
+      <Button variant="secondary" disabled={busy || !online || stale || queue.status !== 'open'}
         onclick={() => act(post(`/api/queues/${queue.id}/pause`), 'Queue paused. No new customers can join.')}>Pause</Button>
-      <Button variant="secondary" disabled={busy || !online || admissionEnded} onclick={() => closeAdmissionDialog?.open()}>Close admission</Button>
+      <Button variant="secondary" disabled={busy || !online || stale || admissionEnded}
+        onclick={() => admissionDialog?.open()}>Close admission</Button>
       {#if detail.canAdminister}
-        <Button variant="secondary" disabled={busy || !online} onclick={() => closeDialog?.open()}>Close</Button>
+        <Button variant="secondary" disabled={busy || !online || stale} onclick={() => closeDialog?.open()}>Close</Button>
       {/if}
     </div>
   {/if}
 </header>
 <p class="mt-1 text-sm text-muted">
   {queue.status === 'closed' ? 'This queue is closed for good.'
-    : admissionEnded ? 'Admission closed for today. You can keep serving everyone already in line; it can start again tomorrow.'
+    : admissionEnded ? 'Admission closed for today. Existing tickets can still be served.'
     : queue.status === 'open' ? 'Accepting new customers.'
     : 'Paused: no new customers can join. People in line keep their place and you can keep calling them.'}
 </p>
 
+{#if stale}<p role="alert" class="mt-4 rounded-control border border-line bg-sage p-3">Could not refresh this queue. Actions will resume after a successful refresh.</p>{/if}
 {#if !online}<p role="alert" class="mt-4 rounded-control border border-line bg-sage p-3">You’re offline. Reconnect to save changes.</p>{/if}
 <div class="mt-4"><FormAlert message={error} /></div>
 
@@ -220,11 +224,12 @@
         {/if}
         <div class="mt-5 flex flex-wrap gap-2">
           {#if person.serviceStartedAt}
-            <Button disabled={busy || !online} onclick={() => act(post(`/api/entries/${person.id}/complete`), `${person.ticketCode} completed.`)}>Complete</Button>
+            <Button disabled={busy || !online || stale} onclick={() => act(post(`/api/entries/${person.id}/complete`), `${person.ticketCode} completed.`)}>Complete</Button>
           {:else}
+            <Button disabled={busy || !online || stale} onclick={() => act(post(`/api/entries/${person.id}/serve`), `Serving ${person.ticketCode}.`)}>Start serving</Button>
             <Button disabled={busy || !online} onclick={() => act(post(`/api/entries/${person.id}/start`), `Serving ${person.ticketCode}.`)}>Start serving</Button>
           {/if}
-          <Button variant="secondary" disabled={busy || !online} onclick={() => askRemove(person)}>No-show / Skip</Button>
+          <Button variant="secondary" disabled={busy || !online || stale} onclick={() => askRemove(person)}>No-show / Skip</Button>
         </div>
       </article>
     {:else}
@@ -232,7 +237,7 @@
     {/each}
 
     <div class="flex flex-wrap items-center gap-3">
-      <Button disabled={busy || !online || detail.waiting.length === 0 || slotsFull || queue.status === 'closed'}
+      <Button disabled={busy || !online || stale || detail.waiting.length === 0 || slotsFull || queue.status === 'closed'}
         onclick={() => act(post(`/api/queues/${queue.id}/next`), 'Next customer called.')}>Call next</Button>
       <p class="text-sm text-muted">
         {#if detail.waiting.length === 0}No one is waiting.
@@ -263,7 +268,7 @@
             </span>
             <span class="flex items-center gap-3 text-sm text-muted">
               {waitedLabel(person.joinedAt, now)}
-              <button type="button" class="min-h-11 underline underline-offset-4 disabled:opacity-50" disabled={busy || !online}
+              <button type="button" class="min-h-11 underline underline-offset-4 disabled:opacity-50" disabled={busy || !online || stale}
                 onclick={() => askRemove(person)}>Remove<span class="sr-only"> {person.ticketCode}</span></button>
             </span>
           </li>
@@ -312,6 +317,7 @@
 
     <section aria-labelledby="average-heading" class="rounded-control border border-line bg-white p-5">
       <h2 id="average-heading" class="font-medium">Estimated service time</h2>
+      <p class="mt-3 text-3xl font-medium tabular-nums">{queue.averageServiceMinutes.toFixed(1)} <span class="text-base text-muted">min / customer</span></p>
       <p class="mt-3 text-3xl font-medium tabular-nums">{(Math.round(queue.averageServiceMinutes * 10) / 10)} <span class="text-base text-muted">min / customer</span></p>
       <p class="mt-2 text-sm text-muted">
         {(summary?.timedServiceCount ?? 0) >= 3 ? 'Based on today’s completed services.'
@@ -327,7 +333,7 @@
         <div><TextField id="slots" label="Staff serving" hint="How many people help customers at the same time." inputmode="numeric" bind:value={slots} error={settingsErrors.slots} oninput={() => (settingsSaved = '')} /></div>
         <div><TextField id="minutes" label="Estimated minutes each" inputmode="decimal" bind:value={minutes} error={settingsErrors.minutes} oninput={() => (settingsSaved = '')} /></div>
         <div class="flex items-center gap-3">
-          <Button type="submit" variant="secondary" disabled={busy || !online || queue.status === 'closed'}>Save settings</Button>
+          <Button type="submit" variant="secondary" disabled={busy || !online || stale || queue.status === 'closed'}>Save settings</Button>
           {#if settingsSaved}<p role="status" class="text-sm text-action">{settingsSaved}</p>{/if}
         </div>
       </form>
@@ -347,9 +353,9 @@
 </dialog>
 
 <ConfirmDialog bind:this={closeDialog} title="Close this queue for good?"
-  message="Everyone still in line loses their ticket and the queue can’t be reopened. To stop new joins for today, use Pause instead."
+  message="Everyone still in line loses their ticket and the queue can’t be reopened. To stop new joins for today, use Close admission instead."
   confirmLabel="Close queue" onconfirm={() => act(post(`/api/queues/${queue.id}/close`), 'Queue closed.')} />
 
-<ConfirmDialog bind:this={closeAdmissionDialog} title="Close admission for today?"
-  message="New customers can’t join until tomorrow. You can keep serving everyone already in line."
+<ConfirmDialog bind:this={admissionDialog} title="Close admission for today?"
+  message="New customers cannot join until tomorrow. You can keep serving everyone already in line."
   confirmLabel="Close admission" onconfirm={() => act(post(`/api/queues/${queue.id}/close-admission`), 'Admission closed. Existing tickets are kept.')} />
