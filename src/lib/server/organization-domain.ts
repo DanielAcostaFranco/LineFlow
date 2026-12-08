@@ -26,11 +26,22 @@ export function customerAccessOf(organization: Pick<OrganizationRecord, 'custome
   return organization?.customerAccess ?? DEFAULT_CUSTOMER_ACCESS;
 }
 
+/**
+ * Whether customers can look up the business by its code and see its public queues.
+ * Off by default (and for organizations created before the setting existed): a private company
+ * may not want to be discoverable; people still join through a queue's own link or QR.
+ */
+export function publicDirectoryOf(organization: Pick<OrganizationRecord, 'publicDirectory'> | null | undefined): boolean {
+  return organization?.publicDirectory === true;
+}
+
 export interface OrganizationRecord {
   id: string;
   name: string;
-  /** Short shareable code customers can use to find the organization. */
+  /** Short shareable code customers can use to find the organization, when `publicDirectory` is on. */
   publicCode: string;
+  /** Missing on older organizations; read it with `publicDirectoryOf` (default off). */
+  publicDirectory?: boolean;
   timezone: string;
   /** Missing on organizations created before this setting existed; read it with `customerAccessOf`. */
   customerAccess?: CustomerAccess;
@@ -147,6 +158,8 @@ const UpdateOrganizationInputSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   timezone: TimezoneSchema.optional(),
   customerAccess: z.enum(CUSTOMER_ACCESS_MODES).optional(),
+  /** Let customers find the business and its public queues with the organization code. */
+  publicDirectory: z.boolean().optional(),
   /** A data URL to set the logo, or null to remove it. */
   logo: LogoSchema.nullable().optional(),
   /** A hex color like #1a4fa0, or null to go back to LineFlow green. */
@@ -217,7 +230,7 @@ export async function createOrganization(deps: OrganizationDeps, actor: Actor, r
   }
   const timestamp = now();
   const organization: OrganizationRecord = {
-    id: randomUUID(), name: input.name, publicCode: publicCode(), timezone: input.timezone,
+    id: randomUUID(), name: input.name, publicCode: publicCode(), publicDirectory: false, timezone: input.timezone,
     customerAccess: input.customerAccess, status: 'active', ownerId: actor.id, createdAt: timestamp, updatedAt: timestamp
   };
   await deps.organizations.createOrganization(organization);
@@ -229,7 +242,7 @@ export async function createOrganization(deps: OrganizationDeps, actor: Actor, r
 export async function getMyOrganization(deps: OrganizationDeps, actor: Actor) {
   if (!actor.organizationId) throw new QueueError(404, 'NO_ORGANIZATION', 'You do not belong to an organization.');
   const stored = await requireOrganization(deps, actor.organizationId);
-  const organization = { ...stored, customerAccess: customerAccessOf(stored) };
+  const organization = { ...stored, customerAccess: customerAccessOf(stored), publicDirectory: publicDirectoryOf(stored) };
   const emailVerified = actor.verifiedEmail;
   if (actor.role !== 'admin') return { organization, role: actor.role, emailVerified };
   return {
@@ -484,11 +497,12 @@ export async function prepareAccountDeletion(deps: OrganizationDeps, userId: str
 /**
  * The business behind an organization code (like "YVYS7W") and its public queues that aren't closed.
  * Private queues are only reachable through their own link, so they are never listed.
+ * Businesses that haven't turned on `publicDirectory` answer exactly like an unknown code.
  */
 export async function findBusinessByCode(deps: OrganizationDeps, rawCode: string) {
   const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const organization = code.length >= 4 ? await deps.organizations.findOrganizationByCode(code) : null;
-  if (!organization || organization.status !== 'active') {
+  if (!organization || organization.status !== 'active' || !publicDirectoryOf(organization)) {
     throw new QueueError(404, 'BUSINESS_NOT_FOUND', 'No business uses that code. Check it and try again.');
   }
   const queues = (await deps.queues.listQueuesForOrganization(organization.id))

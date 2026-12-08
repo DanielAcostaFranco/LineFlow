@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createOrganization, findBusinessByCode, getMyOrganization } from './organization-domain';
+import { createOrganization, findBusinessByCode, getMyOrganization, updateOrganization } from './organization-domain';
 import { createQueue, getQueueDetail, joinQueue, transitionQueue, type Actor } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
@@ -15,6 +15,7 @@ beforeEach(async () => {
   world = createMemoryDeps();
   world.addUser('ana');
   await createOrganization(world.deps, await world.actorFor('ana'), { name: 'Student Services' });
+  await updateOrganization(world.deps, await world.actorFor('ana'), { publicDirectory: true });
   code = (await getMyOrganization(world.deps, await world.actorFor('ana'))).organization.publicCode;
   const admin = await world.actorFor('ana');
   publicId = (await createQueue(world.deps, admin, { name: 'Advising', capacity: 5, averageServiceMinutes: 6 })).id;

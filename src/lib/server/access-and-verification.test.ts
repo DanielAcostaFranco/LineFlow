@@ -16,6 +16,7 @@ beforeEach(async () => {
   world = createMemoryDeps();
   for (const id of ['ana', 'hal', 'cam']) world.addUser(id);
   await createOrganization(world.deps, await world.actorFor('ana'), { name: 'Student Services' });
+  await updateOrganization(world.deps, await world.actorFor('ana'), { publicDirectory: true });
   await addMember(world.deps, await world.actorFor('ana'), { email: 'hal@example.com' });
   queueId = (await createQueue(world.deps, await world.actorFor('ana'), { name: 'Advising', capacity: 5, hostIds: ['hal'] })).id;
   await transitionQueue(world.deps, await world.actorFor('hal'), queueId, 'open');

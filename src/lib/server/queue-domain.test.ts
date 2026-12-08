@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addMember, createOrganization, removeMember } from './organization-domain';
+import { addMember, createOrganization, removeMember, updateOrganization } from './organization-domain';
 import {
   advanceNext, assignHosts, completeEntry, createQueue, deleteQueue, getQueueDetail, joinQueue, leaveQueue,
   listQueues, removeEntry, transitionQueue, updateQueue, startService, getDailySummaries, closeAdmission
@@ -84,6 +84,7 @@ describe('queue management permissions', () => {
   });
 
   it('lists queues by role', async () => {
+    await updateOrganization(world.deps, await actor('ana'), { publicDirectory: true });
     await createQueue(world.deps, await actor('ana'), { name: 'Tutoring', capacity: 5 });
     expect((await listQueues(world.deps, await actor('ana'))).map((q) => q.name)).toEqual(['Advising', 'Tutoring']);
     expect((await listQueues(world.deps, await actor('hal'))).map((q) => q.name)).toEqual(['Advising']);
