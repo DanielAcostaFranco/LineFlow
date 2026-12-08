@@ -78,7 +78,8 @@
     </button>
 
     <div id={menuId} class={[menuOpen ? 'flex' : 'hidden', 'w-full flex-col gap-1 border-t border-line pt-3 sm:flex sm:w-auto sm:flex-row sm:items-center sm:gap-1 sm:border-0 sm:pt-0']}>
-      <a href={resolve('/demo')} aria-current={isCurrent(resolve('/demo')) ? 'page' : undefined} class={linkClass}>Demo</a>
+      <!-- The demo is for visitors; signed-in people already have the real app. -->
+      {#if !user}<a href={resolve('/demo')} aria-current={isCurrent(resolve('/demo')) ? 'page' : undefined} class={linkClass}>Demo</a>{/if}
       {#each links as link (link.href)}
         <a href={link.href} aria-current={isCurrent(link.href) ? 'page' : undefined} class={linkClass}>{link.label}</a>
       {/each}

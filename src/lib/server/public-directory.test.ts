@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addMember, createOrganization, findBusinessByCode, getMyOrganization, updateOrganization } from './organization-domain';
+import { createOrganization, findBusinessByCode, getMyOrganization, updateOrganization } from './organization-domain';
+import { inviteAndAccept } from './testing/invite-and-accept';
 import { createQueue, getQueueDetail, joinQueue, listQueues, transitionQueue, type Actor } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
@@ -74,7 +75,7 @@ describe('finding a business by its code (publicDirectory)', () => {
   });
 
   it('can only be changed by an admin', async () => {
-    await addMember(world.deps, await admin(), { email: 'hal@example.com', role: 'host' });
+    await inviteAndAccept(world.deps, await admin(), { email: 'hal@example.com', role: 'host' });
     await expect(updateOrganization(world.deps, await world.actorFor('hal'), { publicDirectory: true }))
       .rejects.toMatchObject({ status: 403 });
     await expect(updateOrganization(world.deps, guest('anonymous'), { publicDirectory: true }))

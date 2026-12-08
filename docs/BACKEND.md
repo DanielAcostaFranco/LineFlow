@@ -109,14 +109,16 @@ Entry statuses: `waiting` → `called` (→ service started) → `completed`, or
 | POST   | `/api/organization` | user without an org | `{ name, timezone?, customerAccess? }`. Caller becomes owner and admin; sends the verification email |
 | PATCH  | `/api/organization` | admin | `{ name?, timezone?, customerAccess? }` |
 | GET    | `/api/organization/members` | admin | |
-| POST   | `/api/organization/members` | admin | `{ email, role: 'host' \| 'admin' }`. Account must exist (`404 USER_NOT_FOUND` → use an invitation) |
 | PATCH  | `/api/organization/members/:userId` | admin | `{ role }`. The owner stays admin; there's always at least one admin |
 | DELETE | `/api/organization/members/:userId` | admin | Revokes membership, unassigns from all queues, user becomes customer |
 | GET    | `/api/organization/invitations` | admin | Pending invitations |
-| POST   | `/api/organization/invitations` | admin | `{ email, role }` → `{ invitation, token, acceptPath }`. The token is shown **once**; share `acceptPath` (`/invite/<token>`). Expires in 7 days |
+| POST   | `/api/organization/invitations` | admin | `{ email, role }` → `{ invitation, token, acceptPath, emailSent }`. The only way to add someone, account or not: nobody joins until they accept. Emails the link; the token is shown **once**; share `acceptPath` (`/invite/<token>`). Expires in 7 days |
 | DELETE | `/api/organization/invitations/:id` | admin | Revoke |
 | GET    | `/api/invitations/:token` | signed-in | Preview: `{ organizationName, role, email, emailMatches }` |
 | POST   | `/api/invitations/:token` | signed-in, matching email | Accept → joins the org with the invited role |
+| GET    | `/api/account/invitations` | signed-in | My pending, unexpired invitations: `{ id, organizationName, role, invitedByName, expiresAt }`. Empty until the email is verified (the emailed link still works) |
+| POST   | `/api/account/invitations/:id/accept` | signed-in, verified matching email | Accept → joins the org with the invited role (`409 ALREADY_IN_ORGANIZATION` if already in one) |
+| POST   | `/api/account/invitations/:id/decline` | signed-in, verified matching email | Marks it `declined` → 204 |
 
 ### Queues
 | Method | Path | Who | Body / notes |

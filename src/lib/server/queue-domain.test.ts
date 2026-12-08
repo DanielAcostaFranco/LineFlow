@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addMember, createOrganization, removeMember, updateOrganization } from './organization-domain';
+import { createOrganization, removeMember, updateOrganization } from './organization-domain';
+import { inviteAndAccept } from './testing/invite-and-accept';
 import {
   advanceNext, assignHosts, completeEntry, createQueue, deleteQueue, getQueueDetail, joinQueue, leaveQueue,
   listQueues, removeEntry, transitionQueue, updateQueue, startService, getDailySummaries, closeAdmission
@@ -18,8 +19,8 @@ async function setup() {
   world = createMemoryDeps();
   for (const id of ['ana', 'hal', 'hil', 'cam', 'cy', 'zed']) world.addUser(id);
   await createOrganization(world.deps, await actor('ana'), { name: 'Student Services' });
-  await addMember(world.deps, await actor('ana'), { email: 'hal@example.com', role: 'host' });
-  await addMember(world.deps, await actor('ana'), { email: 'hil@example.com', role: 'host' });
+  await inviteAndAccept(world.deps, await actor('ana'), { email: 'hal@example.com', role: 'host' });
+  await inviteAndAccept(world.deps, await actor('ana'), { email: 'hil@example.com', role: 'host' });
   const queue = await createQueue(world.deps, await actor('ana'), { name: 'Advising', capacity: 3, hostIds: ['hal'] });
   return queue;
 }
