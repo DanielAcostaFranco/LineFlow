@@ -1,8 +1,9 @@
-import { buildDailySummaries, estimateFromSummaries, type QueueDailySummary } from './queue-daily-summaries';
-import { MongoServerError, ObjectId, type Collection, type Db, type Document, type ClientSession } from 'mongodb';
+import { buildDailySummaries, businessDayStart, estimateFromSummaries, firstDayToRebuild, type QueueDailySummary } from './queue-daily-summaries';
+import { businessDate, MIN_SAMPLES } from '../service-timing';
+import { MongoServerError, ObjectId, type Collection, type Db, type Document, type ClientSession, type Filter } from 'mongodb';
 import type { UserRole } from './schemas/user';
 import type { MetricsVisit } from '../metrics-report';
-import { QueueError, type AdminMetricRow, type EntryCounts, type QueueEntry, type QueueRecord, type QueueRepository } from './queue-domain';
+import { QueueError, type AdminMetricRow, type EntryCounts, type EntryStatus, type QueueEntry, type QueueRecord, type QueueRepository } from './queue-domain';
 import type {
   DirectoryUser, InvitationRecord, MemberRecord, OrganizationRecord, OrganizationRepository, UserDirectory
 } from './organization-domain';
@@ -70,25 +71,60 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
 
   const summaries = db.collection<QueueDailySummary>(COLLECTIONS.dailySummaries);
 
+  const ACTIVE: EntryStatus[] = ['waiting', 'called'];
+  const EXIT_FIELDS = ['calledAt', 'skippedAt', 'noShowAt', 'leftAt', 'closedAt', 'completedAt'] as const;
+
+  // Business days (in the queue's timezone) that have visits joined before `before`.
+  async function visitDaysBefore(queueId: string, timezone: string, before: string, session: ClientSession) {
+    const days = await entries.aggregate<{ _id: string | null }>([
+      { $match: { queueId, joinedAt: { $lt: before } } },
+      { $group: { _id: { $dateToString: { date: { $convert: { input: '$joinedAt', to: 'date', onError: null, onNull: null } }, format: '%Y-%m-%d', timezone } } } }
+    ], { session }).toArray();
+    return days.flatMap(day => day._id ? [day._id] : []);
+  }
+
   // Lock the queue document before reading entries. Concurrent transactions on this
   // queue retry with a fresh snapshot; totals are rebuilt, never blindly incremented.
-  async function reconcile(queueId: string, change?: (session: ClientSession) => Promise<void>) {
+  // Only the days that can still change (today, drafts, missing days) are rebuilt: finalized
+  // days are kept as stored, so the work follows recent activity instead of the whole history.
+  async function reconcile(queueId: string, change?: (session: ClientSession) => Promise<void>, { allDays = false } = {}) {
     return db.client.withSession(async session => session.withTransaction(async () => {
       const locked = await queues.updateOne({ _id: queueId }, { $inc: { summaryRevision: 1 } }, { session });
       if (!locked.matchedCount) throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
       if (change) await change(session);
       const queue = fromDoc<QueueRecord>(await queues.findOne({ _id: queueId }, { session }))!;
-      const visits = (await entries.find({ queueId }, { session }).toArray()).map(doc => entryFromDoc(doc)!);
-      const previous = await summaries.find({ queueId }, { session }).toArray();
       const timestamp = Date.now();
-      const daily = buildDailySummaries(queue, visits, previous, timestamp);
-      for (const summary of daily) await summaries.replaceOne({ _id: summary._id }, summary, { upsert: true, session });
-      return { daily, minutes: estimateFromSummaries(queue, visits, daily, timestamp) };
+      const today = businessDate(timestamp, queue.timezone);
+      const dayStart = (day: string) => new Date(businessDayStart(day, queue.timezone)).toISOString();
+      const stored = await summaries.find({ queueId }, { session, projection: { businessDate: 1, status: 1, timezone: 1, finalizedAt: 1 } }).toArray();
+      const candidate = firstDayToRebuild(today, queue.timezone, stored, []);
+      const from = candidate && firstDayToRebuild(today, queue.timezone, stored, await visitDaysBefore(queueId, queue.timezone, dayStart(candidate), session));
+      // Visits joined since `from` started, plus older ones still waiting then (they count toward peaks).
+      // Days before `from` are all finalized, i.e. none of their visits was active when that happened,
+      // so only days finalized after `start` can hold such a visitor: that bounds the index scan.
+      const start = from && dayStart(from);
+      const carried = start && stored.filter(s => s.businessDate < from! && s.finalizedAt && s.finalizedAt >= start).map(s => s.businessDate).sort()[0];
+      const filter: Filter<StoredEntry> = start
+        ? { queueId, joinedAt: { $gte: carried ? dayStart(carried) : start }, $or: [{ joinedAt: { $gte: start } }, { status: { $in: ACTIVE } }, ...EXIT_FIELDS.map(field => ({ [field]: { $gte: start } }))] }
+        : { queueId };
+      const visits = (await entries.find(filter, { session }).toArray()).map(doc => entryFromDoc(doc)!);
+      const previous = !from ? await summaries.find({ queueId }, { session }).toArray() : [
+        // Earlier finalized days: all of them for the history list, else just the latest one that can seed the opening estimate.
+        ...await summaries.find(
+          allDays ? { queueId, businessDate: { $lt: from } } : { queueId, businessDate: { $lt: from }, status: 'finalized', timedServiceCount: { $gte: MIN_SAMPLES }, averageServiceSeconds: { $ne: null } },
+          { session, sort: { businessDate: allDays ? 1 : -1 }, limit: allDays ? 0 : 1 }
+        ).toArray(),
+        ...await summaries.find({ queueId, businessDate: { $gte: from } }, { session }).toArray()
+      ];
+      const daily = buildDailySummaries(queue, visits, previous, timestamp, from);
+      await summaries.bulkWrite(daily.map(summary => ({ replaceOne: { filter: { _id: summary._id }, replacement: summary, upsert: true } })), { session });
+      const kept = from ? previous.filter(s => s.businessDate < from).sort((a, b) => a.businessDate.localeCompare(b.businessDate)) : [];
+      return { daily: allDays ? [...kept, ...daily] : daily, minutes: estimateFromSummaries(queue, visits, daily, timestamp) };
     }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } }));
   }
 
   return {
-    async getDailySummaries(queueId) { return (await reconcile(queueId))!.daily; },
+    async getDailySummaries(queueId) { return (await reconcile(queueId, undefined, { allDays: true }))!.daily; },
     async listAdminDailySummaries(organizationId, days) {
       if (!days.length) return [];
       return summaries.find({ organizationId, $or: days }).toArray();

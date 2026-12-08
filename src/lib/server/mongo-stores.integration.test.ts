@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { MongoClient, type Db } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMongoOrganizationRepository, createMongoQueueRepository, ensureIndexes } from './mongo-stores';
+import { buildDailySummaries } from './queue-daily-summaries';
 import type { QueueEntry, QueueRecord } from './queue-domain';
 
 /**
@@ -138,4 +139,70 @@ describe.skipIf(!uri)('MongoDB stores (integration)', () => {
     await expect(repo.updateEntry({ ...person, status: 'called' })).rejects.toMatchObject({ code: 'INVALID_ENTRY_TRANSITION' });
   });
 
+  it('rebuilds only the days that can change and leaves finalized history alone', async () => {
+    const repo = createMongoQueueRepository(db);
+    const q = queue();
+    await repo.createQueue(q);
+    // 20 past days with 3 completed visits each, written straight to the collection (like an import).
+    const day = 86400000;
+    const past = Array.from({ length: 60 }, (_, i): QueueEntry => {
+      const joined = Date.now() - (2 + Math.floor(i / 3)) * day;
+      const at = (minutes: number) => new Date(joined + minutes * 60000).toISOString();
+      return { ...entry(q.id, `old${i}`), status: 'completed', joinedAt: at(0), calledAt: at(5), serviceStartedAt: at(5), completedAt: at(10 + i % 3) };
+    });
+    await db.collection('queueEntries').insertMany(past.map(({ id, ...rest }) => ({ _id: id, ...rest })) as never);
+
+    // First read backfills every missing day, exactly like a full rebuild.
+    const stamps = { createdAt: expect.any(String), updatedAt: expect.any(String), finalizedAt: expect.anything() };
+    const backfilled = await repo.getDailySummaries!(q.id);
+    const expected = buildDailySummaries({ ...q }, past, [], Date.now()).map(s => ({ ...s, ...stamps, finalizedAt: s.finalizedAt === null ? null : expect.any(String) }));
+    expect(backfilled).toEqual(expected);
+    expect(backfilled.filter(s => s.status === 'finalized')).toHaveLength(20);
+
+    // Mark an old finalized day so a rewrite would show.
+    const oldId = backfilled[0]._id;
+    await db.collection('queueDailySummaries').updateOne({ _id: oldId as never }, { $set: { updatedAt: 'untouched' } });
+
+    const watched = new MongoClient(uri!, { monitorCommands: true });
+    const entriesRead: number[] = [];
+    const summaryWrites: string[] = [];
+    watched.on('commandStarted', event => {
+      if (event.command.update === 'queueDailySummaries') summaryWrites.push(...event.command.updates.map((u: { q: { _id: string } }) => u.q._id));
+    });
+    watched.on('commandSucceeded', event => {
+      const reply = event.reply as { cursor?: { ns?: string; firstBatch?: unknown[] } };
+      if (event.commandName === 'find' && reply.cursor?.ns?.endsWith('.queueEntries')) entriesRead.push(reply.cursor.firstBatch?.length ?? 0);
+    });
+    try {
+      const live = createMongoQueueRepository(watched.db(db.databaseName));
+      await live.createEntry(entry(q.id, 'today'));
+      expect(await live.getServiceEstimate!(q.id)).toBeCloseTo(6, 5); // mean of the 5-, 6- and 7-minute services
+      // Only today's visit is loaded and only today's summary is written, once per reconcile.
+      expect(entriesRead).toEqual([1, 1]);
+      expect(new Set(summaryWrites)).toEqual(new Set([`${q.id}:${new Date().toISOString().slice(0, 10)}`]));
+      expect(summaryWrites.filter(id => id === oldId)).toHaveLength(0);
+      expect(await db.collection('queueDailySummaries').findOne({ _id: oldId as never })).toMatchObject({ updatedAt: 'untouched' });
+      // The full history is still returned for the summaries list.
+      expect(await live.getDailySummaries!(q.id)).toHaveLength(21);
+    } finally {
+      await watched.close();
+    }
+  });
+
+  it('keeps counting a visitor who waited past midnight after that day is finalized', async () => {
+    const repo = createMongoQueueRepository(db);
+    const q = queue();
+    await repo.createQueue(q);
+    const midnight = new Date(new Date().toISOString().slice(0, 10)).getTime();
+    const late = { ...entry(q.id, 'late'), joinedAt: new Date(midnight - 3600000).toISOString() };
+    await db.collection('queueEntries').insertOne({ ...(({ id, ...rest }) => ({ _id: id, ...rest }))(late), activeKey: `${q.id}:late` } as never);
+    expect((await repo.getDailySummaries!(q.id)).map(s => s.status)).toEqual(['draft', 'draft']);
+    const now = new Date().toISOString();
+    await repo.updateEntry({ ...late, status: 'completed', calledAt: now, serviceStartedAt: now, completedAt: now });
+    const summaries = await repo.getDailySummaries!(q.id);
+    const all = (await repo.listEntries(q.id));
+    expect(summaries.map(({ createdAt: _c, updatedAt: _u, finalizedAt: _f, ...rest }) => rest))
+      .toEqual(buildDailySummaries(q, all, [], Date.now()).map(({ createdAt: _c, updatedAt: _u, finalizedAt: _f, ...rest }) => rest));
+    expect(summaries.map(s => [s.status, s.peakWaitingCount])).toEqual([['finalized', 1], ['draft', 1]]);
+  });
 });
