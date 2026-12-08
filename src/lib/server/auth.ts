@@ -52,7 +52,15 @@ async function initializeAuth() {
 		emailAndPassword: {
 			enabled: true,
 			minPasswordLength: 8,
-			maxPasswordLength: 128
+			maxPasswordLength: 128,
+			// "Forgot password?": POST /api/auth/request-password-reset emails a one-time link.
+			// Better Auth answers the same whether or not the account exists.
+			resetPasswordTokenExpiresIn: 60 * 60,
+			revokeSessionsOnPasswordReset: true,
+			sendResetPassword: async ({ user, url }) => {
+				const { sendPasswordResetEmail } = await import('./email');
+				await sendPasswordResetEmail(user, url);
+			}
 		},
 		// Every email/password sign-up gets a link (Google accounts are already verified).
 		// Resend: POST /api/auth/send-verification-email. Delivery failures never block sign-up.

@@ -23,6 +23,7 @@
   let oauthError = $derived(oauthErrorMessage(page.url.searchParams.get('error')));
   let redirectTo = $derived(page.url.searchParams.get('redirectTo'));
   let invited = $derived(redirectTo?.startsWith('/invite/') ?? false);
+  let passwordReset = $derived(page.url.searchParams.has('reset'));
 
   const form = createFieldValidation({
     email: () => ({ value: email, error: validateEmail(email) }),
@@ -74,6 +75,9 @@
 
 <svelte:head><title>Log in | LineFlow</title></svelte:head>
 <AuthCard title="Log in" intro={invited ? 'Log in to accept your invitation.' : 'Welcome back.'}>
+  {#if passwordReset}
+    <p role="status" class="mt-4 rounded-control border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">Your password was changed. Log in with your new password.</p>
+  {/if}
   <FormAlert message={oauthError} />
   <form novalidate class="mt-6 space-y-5" onsubmit={submit}>
     <div>
@@ -83,6 +87,7 @@
     <div>
       <TextField id="password" label="Password" type="password" autocomplete="current-password" bind:value={password} error={form.errors.password}
         oninput={() => edited('password')} onblur={() => form.blur('password')} />
+      <p class="mt-2 text-right text-sm"><a class="underline underline-offset-4" href={authLink('/forgot-password', null, email.trim() || null)}>Forgot password?</a></p>
     </div>
     <FormAlert {message} />
     <Button type="submit" class="w-full" loading={pending} loadingLabel="Logging in…">Log in</Button>

@@ -39,6 +39,8 @@ describe('authErrorMessage', () => {
 describe('authLink', () => {
 	it('keeps redirectTo and email', () => {
 		expect(authLink('/login', null)).toBe('/login');
+		expect(authLink('/forgot-password', null, 'a@b.co')).toBe('/forgot-password?email=a%40b.co');
+		expect(authErrorMessage({ code: 'INVALID_TOKEN' }, 'x')).toMatch(/invalid or has expired/);
 		expect(authLink('/signup', '/invite/abc', 'a@b.co')).toBe('/signup?redirectTo=%2Finvite%2Fabc&email=a%40b.co');
 	});
 });
