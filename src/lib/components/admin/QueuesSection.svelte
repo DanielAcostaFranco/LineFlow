@@ -20,7 +20,7 @@
   const accessLabel = (queue: AdminQueue) => queue.customerAccess === 'organization_email'
     ? `Only ${queue.allowedEmailDomains.map((d) => '@' + d).join(', ')} emails` : accessLabels[queue.customerAccess];
   const selectClass = 'mt-2 block min-h-11 w-full rounded-control border border-muted bg-white px-3';
-  /** Admission closed for today can't be undone until tomorrow, so the queue can't be started. */
+  /** Admission closed for today: Start is blocked until tomorrow, but an admin can Reopen it. */
   const closedForToday = (queue: AdminQueue) => queue.status !== 'open' && queue.admissionClosedOn === businessDate(Date.now(), queue.timezone);
   const nameOf = (id: string) => { const m = members.find((x) => x.userId === id); return m ? m.name || m.email : 'Former member'; };
 
@@ -79,6 +79,23 @@
     } catch (e) {
       error = e instanceof AdminApiError ? e.message : 'Couldn’t update the queue. Try again.';
     } finally { switchingId = null; }
+  }
+
+  // ---- Reopen a closed (or closed-for-today) queue ----
+  let reopenDialog = $state<ConfirmDialog>();
+  let reopening = $state<AdminQueue | null>(null);
+  function askReopen(queue: AdminQueue) { reopening = queue; reopenDialog?.open(); }
+  async function confirmReopen() {
+    const queue = reopening;
+    if (!queue || switchingId) return;
+    switchingId = queue.id; status = ''; error = '';
+    try {
+      await adminRequest('POST', `/api/queues/${queue.id}/reopen`);
+      await invalidateAll();
+      status = `${queue.name} reopened. Customers can join.`;
+    } catch (e) {
+      error = e instanceof AdminApiError ? e.message : 'Couldn’t reopen the queue. Try again.';
+    } finally { switchingId = null; reopening = null; }
   }
 
   // ---- Create a queue ----
@@ -190,7 +207,10 @@
                   <!-- Actions always sit bottom-right of the card, whatever the width. -->
                   <div class="mt-1 flex flex-wrap justify-end gap-x-4">
                   {#if queue.status !== 'closed'}
-                    {#if !closedForToday(queue)}
+                    {#if closedForToday(queue)}
+                      <button type="button" disabled={!canWrite || switchingId !== null} onclick={() => askReopen(queue)}
+                        class="min-h-11 underline underline-offset-4 disabled:opacity-50">Reopen<span class="sr-only"> {queue.name}</span></button>
+                    {:else}
                       <button type="button" disabled={!canWrite || switchingId !== null} onclick={() => setOpen(queue, queue.status !== 'open')}
                         class="min-h-11 underline underline-offset-4 disabled:opacity-50">{queue.status === 'open' ? 'Pause' : 'Start'}<span class="sr-only"> {queue.name}</span></button>
                     {/if}
@@ -202,6 +222,8 @@
                       <button type="button" disabled={!canWrite} onclick={() => askDelete(queue)}
                         class="min-h-11 text-red-800 underline underline-offset-4 disabled:opacity-50">Delete<span class="sr-only"> {queue.name}</span></button>
                   {:else}
+                    <button type="button" disabled={!canWrite || switchingId !== null} onclick={() => askReopen(queue)}
+                      class="min-h-11 underline underline-offset-4 disabled:opacity-50">Reopen<span class="sr-only"> {queue.name}</span></button>
                     <button type="button" disabled={!canWrite} onclick={() => askDelete(queue)}
                       class="min-h-11 text-red-800 underline underline-offset-4 disabled:opacity-50">Delete<span class="sr-only"> {queue.name}</span></button>
                   {/if}
@@ -267,3 +289,9 @@
     ? `${deleting.waitingCount + deleting.calledCount} people in line will lose their place. The queue and its history are removed for good.`
     : 'The queue and its history are removed for good. Its link and QR code stop working.'}
   confirmLabel="Delete queue" onconfirm={confirmDelete} />
+
+<ConfirmDialog bind:this={reopenDialog} title={`Reopen ${reopening?.name ?? 'this queue'}?`}
+  message={reopening?.status === 'closed'
+    ? 'The queue opens again and new customers can join. Tickets that were closed stay closed; those customers can join again with a new ticket.'
+    : 'Admission opens again for today and new customers can join. Everyone already in line keeps their place.'}
+  confirmLabel="Reopen queue" onconfirm={confirmReopen} />
