@@ -83,9 +83,11 @@ describe('service timestamps', () => {
 });
 
 describe('roundMinutes', () => {
-  it('shows at most one decimal', () => {
-    expect(roundMinutes(0.41014999999999996)).toBe(0.4);
+  it('shows whole minutes, at least 1 when there is any time', () => {
+    expect(roundMinutes(0.41014999999999996)).toBe(1);
     expect(roundMinutes(5)).toBe(5);
-    expect(roundMinutes(7.25)).toBe(7.3);
+    expect(roundMinutes(7.25)).toBe(7);
+    expect(roundMinutes(7.5)).toBe(8);
+    expect(roundMinutes(0)).toBe(0);
   });
 });
