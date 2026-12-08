@@ -226,8 +226,7 @@
           {#if person.serviceStartedAt}
             <Button disabled={busy || !online || stale} onclick={() => act(post(`/api/entries/${person.id}/complete`), `${person.ticketCode} completed.`)}>Complete</Button>
           {:else}
-            <Button disabled={busy || !online || stale} onclick={() => act(post(`/api/entries/${person.id}/serve`), `Serving ${person.ticketCode}.`)}>Start serving</Button>
-            <Button disabled={busy || !online} onclick={() => act(post(`/api/entries/${person.id}/start`), `Serving ${person.ticketCode}.`)}>Start serving</Button>
+            <Button disabled={busy || !online || stale} onclick={() => act(post(`/api/entries/${person.id}/start`), `Serving ${person.ticketCode}.`)}>Start serving</Button>
           {/if}
           <Button variant="secondary" disabled={busy || !online || stale} onclick={() => askRemove(person)}>No-show / Skip</Button>
         </div>
