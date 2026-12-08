@@ -3,7 +3,7 @@ import type { QueueDailySummary } from './queue-daily-summaries';
 import { businessDate } from '../service-timing';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { customerAccessOf, type OrganizationRecord, type OrganizationRepository } from './organization-domain';
+import { customerAccessOf, publicDirectoryOf, type OrganizationRecord, type OrganizationRepository } from './organization-domain';
 
 /**
  * Who may join a queue: the organization-wide modes plus `organization_email`, which needs a
@@ -436,12 +436,26 @@ async function serviceEstimate(deps: Deps, queue: QueueRecord): Promise<number> 
   return await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
 }
 
-/** Admins see every queue in their organization; hosts see assigned queues; customers see public open/paused queues. */
+/**
+ * Public queues that aren't closed, from active organizations that chose to be found by their code
+ * (`publicDirectory`). Queues of other organizations are only reachable through their own link.
+ */
+async function listDiscoverableQueues(deps: Deps): Promise<QueueRecord[]> {
+  const queues = (await deps.queues.listPublicQueues()).filter((queue) => queue.status !== 'closed');
+  const organizationIds = [...new Set(queues.map((queue) => queue.organizationId))];
+  const listed = new Set<string>();
+  for (const organization of await Promise.all(organizationIds.map((id) => deps.organizations.getOrganization(id)))) {
+    if (organization?.status === 'active' && publicDirectoryOf(organization)) listed.add(organization.id);
+  }
+  return queues.filter((queue) => listed.has(queue.organizationId));
+}
+
+/** Admins see every queue in their organization; hosts see assigned queues; customers see public open/paused queues of discoverable businesses. */
 export async function listQueues(deps: Deps, actor: Actor) {
   let queues: QueueRecord[];
   if (actor.role === 'admin' && actor.organizationId) queues = await deps.queues.listQueuesForOrganization(actor.organizationId);
   else if (actor.role === 'host' && actor.organizationId) queues = await deps.queues.listQueuesForHost(actor.organizationId, actor.id);
-  else queues = (await deps.queues.listPublicQueues()).filter((queue) => queue.status !== 'closed');
+  else queues = await listDiscoverableQueues(deps);
   const counts = await deps.queues.countActiveEntries(queues.map((queue) => queue.id));
   const staff = actor.role !== 'customer';
   return Promise.all(queues.map(async (queue) => ({

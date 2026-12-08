@@ -232,7 +232,7 @@
       </div>
       <label class="block text-sm font-medium">Visibility
         <select bind:value={visibility} class={selectClass}>
-          <option value="public">Public: anyone with the organization code</option><option value="private">Private: only people with the link</option>
+          <option value="public">Public: listed under your organization code (if on)</option><option value="private">Private: only people with the link</option>
         </select>
       </label>
       <label class="block text-sm font-medium">Who can join
