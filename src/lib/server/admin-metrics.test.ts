@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createOrganization, addMember } from './organization-domain';
 import { createQueue, type QueueEntry } from './queue-domain';
-import { getAdminMetrics } from './admin-metrics';
+import { getAdminMetrics, getMetricsReport } from './admin-metrics';
 import { createMemoryDeps } from './testing/memory-stores';
 import type { QueueDailySummary } from './queue-daily-summaries';
 
@@ -86,5 +86,41 @@ describe('admin operations metrics', () => {
   it('rejects non-admin access', async () => {
     const { world } = await setup();
     await expect(getAdminMetrics(world.deps, await world.actorFor('hal'))).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('admin metrics report', () => {
+  const now = new Date('2026-03-08T20:00:00.000Z'); // Sun Mar 8, 1pm Denver
+
+  it('defaults to the last 7 days by day, for this organization only', async () => {
+    const { world, queue, other } = await setup();
+    const second = await createQueue(world.deps, await world.actorFor('ana'), { name: 'Second', capacity: 10 });
+    for (const record of [
+      entry('a', queue.id, { joinedAt: '2026-03-08T17:00:00.000Z', status: 'completed', calledAt: '2026-03-08T17:10:00.000Z' }),
+      entry('b', second.id, { joinedAt: '2026-03-03T17:00:00.000Z' }),
+      entry('old', queue.id, { joinedAt: '2026-02-01T17:00:00.000Z' }),
+      entry('other', other.id, { joinedAt: '2026-03-08T17:00:00.000Z' })
+    ]) await world.deps.queues.createEntry(record);
+
+    const report = await getMetricsReport(world.deps, await world.actorFor('ana'), {}, now);
+    expect(report).toMatchObject({ from: '2026-03-02', to: '2026-03-08', groupBy: 'day', today: '2026-03-08', timezone: 'America/Denver' });
+    expect(report.buckets).toHaveLength(7);
+    expect(report.totals).toMatchObject({ customers: 2, completed: 1, averageWaitMinutes: 10 });
+    expect(report.queues.map((q) => q.name).sort()).toEqual(['Our queue', 'Second']);
+
+    const one = await getMetricsReport(world.deps, await world.actorFor('ana'), { queueId: second.id }, now);
+    expect(one.totals.customers).toBe(1);
+    expect(one.queueId).toBe(second.id);
+  });
+
+  it('is for admins only and rejects bad filters', async () => {
+    const { world, other } = await setup();
+    await expect(getMetricsReport(world.deps, await world.actorFor('hal'), {}, now)).rejects.toMatchObject({ status: 403 });
+    const ana = await world.actorFor('ana');
+    await expect(getMetricsReport(world.deps, ana, { queueId: other.id }, now)).rejects.toMatchObject({ status: 404 });
+    await expect(getMetricsReport(world.deps, ana, { from: '2026-03-09', to: '2026-03-01' }, now)).rejects.toMatchObject({ status: 400 });
+    await expect(getMetricsReport(world.deps, ana, { from: '2026-02-30' }, now)).rejects.toMatchObject({ status: 400 });
+    await expect(getMetricsReport(world.deps, ana, { from: '2025-01-01', to: '2026-03-08' }, now)).rejects.toMatchObject({ status: 400 });
+    await expect(getMetricsReport(world.deps, ana, { from: '2026-01-01', to: '2026-03-08', groupBy: 'hour' }, now)).rejects.toMatchObject({ status: 400 });
   });
 });

@@ -1,6 +1,7 @@
 import { buildDailySummaries, estimateFromSummaries, type QueueDailySummary } from './queue-daily-summaries';
 import { MongoServerError, ObjectId, type Collection, type Db, type Document, type ClientSession } from 'mongodb';
 import type { UserRole } from './schemas/user';
+import type { MetricsVisit } from '../metrics-report';
 import { QueueError, type AdminMetricRow, type EntryCounts, type QueueEntry, type QueueRecord, type QueueRepository } from './queue-domain';
 import type {
   DirectoryUser, InvitationRecord, MemberRecord, OrganizationRecord, OrganizationRepository, UserDirectory
@@ -142,6 +143,12 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
         result[row._id.queueId][row._id.status] = row.count;
       }
       return result;
+    },
+    async listVisitsJoinedBetween(queueIds, start, end) {
+      if (!queueIds.length) return [];
+      const projection = { _id: 0, queueId: 1, status: 1, joinedAt: 1, calledAt: 1, serviceStartedAt: 1, completedAt: 1, noShowAt: 1, skippedAt: 1, leftAt: 1 };
+      return entries.find({ queueId: { $in: queueIds }, joinedAt: { $gte: start, $lt: end } }, { projection })
+        .toArray() as unknown as Promise<MetricsVisit[]>;
     },
     async aggregateAdminMetrics(queueIds, start, end) {
       if (!queueIds.length) return [];
@@ -322,6 +329,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
     db.collection(COLLECTIONS.queues).createIndex({ organizationId: 1, hostIds: 1 }, { name: 'queues_org_hosts' }),
     db.collection(COLLECTIONS.queues).createIndex({ visibility: 1, status: 1 }, { name: 'queues_visibility_status' }),
     db.collection(COLLECTIONS.entries).createIndex({ queueId: 1, status: 1, joinedAt: 1 }, { name: 'queue_entries_queue_status_joined_at' }),
+    db.collection(COLLECTIONS.entries).createIndex({ queueId: 1, joinedAt: 1 }, { name: 'queue_entries_queue_joined_at' }),
     db.collection(COLLECTIONS.entries).createIndex({ queueId: 1, joinedAt: 1 }, { name: 'queue_entries_queue_joined_at' }),
     db.collection(COLLECTIONS.entries).createIndex({ customerId: 1, status: 1 }, { name: 'queue_entries_customer_status' }),
     db.collection(COLLECTIONS.entries).createIndex(
