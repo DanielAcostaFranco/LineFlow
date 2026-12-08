@@ -83,7 +83,14 @@ describe('Better Auth configuration', () => {
 			expect.objectContaining({
 				baseURL: 'https://lineflow.example',
 				secret: 'a'.repeat(32),
-				emailAndPassword: { enabled: true, minPasswordLength: 8, maxPasswordLength: 128 },
+				emailAndPassword: {
+					enabled: true,
+					minPasswordLength: 8,
+					maxPasswordLength: 128,
+					resetPasswordTokenExpiresIn: 3600,
+					revokeSessionsOnPasswordReset: true,
+					sendResetPassword: expect.any(Function)
+				},
 				hooks: { before: expect.any(Function) },
 				advanced: {
 					useSecureCookies: true,
