@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  acceptInvitation, addMember, changeMemberRole, createInvitation, createOrganization, getMyOrganization,
-  leaveOrganization, previewInvitation, removeMember, revokeInvitation, transferOwnership
+  acceptInvitation, acceptMyInvitation, changeMemberRole, createInvitation, createOrganization, declineMyInvitation,
+  getMyOrganization, leaveOrganization, listMyInvitations, previewInvitation, removeMember, revokeInvitation, transferOwnership
 } from './organization-domain';
+import { inviteAndAccept as addMember } from './testing/invite-and-accept';
 import { createMemoryDeps } from './testing/memory-stores';
 
 async function expectError(promise: Promise<unknown>, status: number, code: string) {
@@ -38,25 +39,14 @@ describe('organizations', () => {
 });
 
 describe('members', () => {
-  it('adds an existing account as a host', async () => {
-    const member = await addMember(world.deps, await actor('ana'), { email: 'HAL@example.com' });
-    expect(member).toMatchObject({ userId: 'hal', role: 'host' });
-    expect(await actor('hal')).toMatchObject({ role: 'host' });
-    expect(world.users.get('hal')?.role).toBe('host');
-  });
-
-  it('points to invitations when the account does not exist', async () => {
-    await expectError(addMember(world.deps, await actor('ana'), { email: 'new@example.com' }), 404, 'USER_NOT_FOUND');
-  });
-
   it('refuses people who already belong to another organization', async () => {
     await createOrganization(world.deps, await actor('zed'), { name: 'Other' });
-    await expectError(addMember(world.deps, await actor('ana'), { email: 'zed@example.com' }), 409, 'MEMBER_OF_OTHER_ORGANIZATION');
+    await expectError(createInvitation(world.deps, await actor('ana'), { email: 'zed@example.com' }), 409, 'MEMBER_OF_OTHER_ORGANIZATION');
   });
 
   it('only lets admins manage members', async () => {
     await addMember(world.deps, await actor('ana'), { email: 'hal@example.com' });
-    await expectError(addMember(world.deps, await actor('hal'), { email: 'bo@example.com' }), 403, 'FORBIDDEN');
+    await expectError(createInvitation(world.deps, await actor('hal'), { email: 'bo@example.com' }), 403, 'FORBIDDEN');
     await expectError(removeMember(world.deps, await actor('hal'), 'ana'), 403, 'FORBIDDEN');
   });
 
@@ -103,6 +93,79 @@ describe('ownership', () => {
     await leaveOrganization(world.deps, await actor('bo'));
     expect(await actor('bo')).toMatchObject({ role: 'customer', organizationId: null });
     await expectError(leaveOrganization(world.deps, await actor('zed')), 404, 'NO_ORGANIZATION');
+  });
+});
+
+describe('inviting someone who already has an account', () => {
+  it('does not add them until they accept from their own invitation list', async () => {
+    const { invitation } = await createInvitation(world.deps, await actor('ana'), { email: 'HAL@example.com', role: 'admin' });
+    expect(invitation).toMatchObject({ email: 'hal@example.com', status: 'pending' });
+    expect(await actor('hal')).toMatchObject({ role: 'customer', organizationId: null });
+    expect(world.users.get('hal')?.role).toBe('customer');
+
+    const mine = await listMyInvitations(world.deps, await actor('hal'));
+    expect(mine).toEqual([expect.objectContaining({
+      id: invitation.id, organizationName: 'Student Services', role: 'admin', invitedByName: 'ana', expiresAt: invitation.expiresAt
+    })]);
+    expect(mine[0]).not.toHaveProperty('tokenHash');
+
+    expect(await acceptMyInvitation(world.deps, await actor('hal'), invitation.id)).toMatchObject({ role: 'admin' });
+    expect(await actor('hal')).toMatchObject({ role: 'admin' });
+    expect(world.users.get('hal')?.role).toBe('admin');
+    expect(world.invitations.get(invitation.id)).toMatchObject({ status: 'accepted', acceptedBy: 'hal' });
+    expect(await listMyInvitations(world.deps, await actor('hal'))).toEqual([]);
+    await expectError(acceptMyInvitation(world.deps, await actor('hal'), invitation.id), 409, 'INVITATION_USED');
+  });
+
+  it('keeps it pending for the admin until it is accepted or declined', async () => {
+    const { invitation, token } = await createInvitation(world.deps, await actor('ana'), { email: 'hal@example.com' });
+    const before = await getMyOrganization(world.deps, await actor('ana'));
+    expect('invitations' in before && before.invitations?.map((i) => i.id)).toEqual([invitation.id]);
+    expect('members' in before && before.members?.map((m) => m.userId)).toEqual(['ana']);
+
+    await declineMyInvitation(world.deps, await actor('hal'), invitation.id);
+    expect(world.invitations.get(invitation.id)).toMatchObject({ status: 'declined' });
+    expect(await actor('hal')).toMatchObject({ role: 'customer', organizationId: null });
+    const after = await getMyOrganization(world.deps, await actor('ana'));
+    expect('invitations' in after && after.invitations).toEqual([]);
+    expect(await listMyInvitations(world.deps, await actor('hal'))).toEqual([]);
+    await expectError(acceptMyInvitation(world.deps, await actor('hal'), invitation.id), 409, 'INVITATION_DECLINED');
+    await expectError(acceptInvitation(world.deps, await actor('hal'), token), 409, 'INVITATION_DECLINED');
+  });
+
+  it('only shows and lets the invited, verified email act on it', async () => {
+    const { invitation } = await createInvitation(world.deps, await actor('ana'), { email: 'hal@example.com' });
+    expect(await listMyInvitations(world.deps, await actor('bo'))).toEqual([]);
+    await expectError(acceptMyInvitation(world.deps, await actor('bo'), invitation.id), 404, 'INVITATION_NOT_FOUND');
+    await expectError(declineMyInvitation(world.deps, await actor('bo'), invitation.id), 404, 'INVITATION_NOT_FOUND');
+
+    // Anyone can sign up with an address they don't own; only a verified one sees invitations by email.
+    const unverified = await world.actorFor('hal', false);
+    expect(await listMyInvitations(world.deps, unverified)).toEqual([]);
+    await expectError(acceptMyInvitation(world.deps, unverified, invitation.id), 404, 'INVITATION_NOT_FOUND');
+    expect(world.invitations.get(invitation.id)?.status).toBe('pending');
+  });
+
+  it('hides expired invitations and refuses to accept them', async () => {
+    const { invitation } = await createInvitation(world.deps, await actor('ana'), { email: 'hal@example.com' });
+    world.invitations.get(invitation.id)!.expiresAt = new Date(Date.now() - 1000).toISOString();
+    expect(await listMyInvitations(world.deps, await actor('hal'))).toEqual([]);
+    await expectError(acceptMyInvitation(world.deps, await actor('hal'), invitation.id), 410, 'INVITATION_EXPIRED');
+    await expectError(declineMyInvitation(world.deps, await actor('hal'), invitation.id), 410, 'INVITATION_EXPIRED');
+  });
+
+  it('respects one organization per person when accepting', async () => {
+    const { invitation } = await createInvitation(world.deps, await actor('ana'), { email: 'zed@example.com' });
+    await createOrganization(world.deps, await actor('zed'), { name: 'Other' });
+    await expectError(acceptMyInvitation(world.deps, await actor('zed'), invitation.id), 409, 'ALREADY_IN_ORGANIZATION');
+    expect(world.invitations.get(invitation.id)?.status).toBe('pending');
+  });
+
+  it('stops showing a cancelled invitation', async () => {
+    const { invitation } = await createInvitation(world.deps, await actor('ana'), { email: 'hal@example.com' });
+    await revokeInvitation(world.deps, await actor('ana'), invitation.id);
+    expect(await listMyInvitations(world.deps, await actor('hal'))).toEqual([]);
+    await expectError(acceptMyInvitation(world.deps, await actor('hal'), invitation.id), 404, 'INVITATION_NOT_FOUND');
   });
 });
 

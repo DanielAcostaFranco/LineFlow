@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addMember, createInvitation, createOrganization, getMyOrganization, listMembers, updateOrganization } from './organization-domain';
+import { createInvitation, createOrganization, getMyOrganization, listMembers, updateOrganization } from './organization-domain';
+import { inviteAndAccept } from './testing/invite-and-accept';
 import { advanceNext, createQueue, getQueueDetail, joinQueue, leaveQueue, listQueues, transitionQueue, type Actor } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
@@ -16,7 +17,7 @@ beforeEach(async () => {
   world = createMemoryDeps();
   for (const id of ['ana', 'hal', 'cam']) world.addUser(id);
   await createOrganization(world.deps, await world.actorFor('ana'), { name: 'Student Services' });
-  await addMember(world.deps, await world.actorFor('ana'), { email: 'hal@example.com' });
+  await inviteAndAccept(world.deps, await world.actorFor('ana'), { email: 'hal@example.com' });
   queueId = (await createQueue(world.deps, await world.actorFor('ana'), { name: 'Advising', capacity: 5, hostIds: ['hal'] })).id;
   await transitionQueue(world.deps, await world.actorFor('hal'), queueId, 'open');
 });

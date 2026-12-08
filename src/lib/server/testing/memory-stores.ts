@@ -130,6 +130,9 @@ export function createMemoryDeps() {
     async findInvitationByTokenHash(tokenHash) { return copy([...invitations.values()].find((i) => i.tokenHash === tokenHash) ?? null); },
     async listPendingInvitations(organizationId) {
       return [...invitations.values()].filter((i) => i.organizationId === organizationId && i.status === 'pending').map(copy);
+    },
+    async listPendingInvitationsForEmail(email) {
+      return [...invitations.values()].filter((i) => i.email === email && i.status === 'pending').map(copy);
     }
   };
 

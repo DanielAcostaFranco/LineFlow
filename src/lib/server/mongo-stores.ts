@@ -268,6 +268,9 @@ export function createMongoOrganizationRepository(db: Db): OrganizationRepositor
     async findInvitationByTokenHash(tokenHash) { return fromDoc<InvitationRecord>(await invitations.findOne({ tokenHash })); },
     async listPendingInvitations(organizationId) {
       return fromDocs<InvitationRecord>(await invitations.find({ organizationId, status: 'pending' }).sort({ createdAt: -1 }).toArray());
+    },
+    async listPendingInvitationsForEmail(email) {
+      return fromDocs<InvitationRecord>(await invitations.find({ email, status: 'pending' }).sort({ createdAt: -1 }).toArray());
     }
   };
 }
@@ -318,6 +321,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
     db.collection(COLLECTIONS.members).createIndex({ organizationId: 1, status: 1 }, { name: 'members_org_status' }),
     db.collection(COLLECTIONS.invitations).createIndex({ tokenHash: 1 }, { name: 'invitations_token_hash', unique: true }),
     db.collection(COLLECTIONS.invitations).createIndex({ organizationId: 1, status: 1 }, { name: 'invitations_org_status' }),
+    db.collection(COLLECTIONS.invitations).createIndex({ email: 1, status: 1 }, { name: 'invitations_email_status' }),
     db.collection(COLLECTIONS.queues).createIndex({ organizationId: 1, status: 1 }, { name: 'queues_org_status' }),
     db.collection(COLLECTIONS.queues).createIndex({ organizationId: 1, hostIds: 1 }, { name: 'queues_org_hosts' }),
     db.collection(COLLECTIONS.queues).createIndex({ visibility: 1, status: 1 }, { name: 'queues_visibility_status' }),

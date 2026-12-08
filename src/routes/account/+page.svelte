@@ -121,6 +121,47 @@
     }
   }
 
+  // ---- Invitations to join a business ----
+  let invitationBusy = $state('');
+  let invitationMessage = $state('');
+  let invitationStatus = $state('');
+  let declineDialog = $state<ConfirmDialog>();
+  let declining = $state<(typeof data.invitations)[number] | null>(null);
+  const roleWithArticle = (role: 'admin' | 'host') => (role === 'admin' ? 'an admin' : 'a host');
+  const formatExpiry = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' });
+
+  async function answerInvitation(invitation: (typeof data.invitations)[number], action: 'accept' | 'decline') {
+    if (invitationBusy) return;
+    invitationBusy = invitation.id;
+    invitationMessage = '';
+    invitationStatus = '';
+    try {
+      const response = await fetch(`/api/account/invitations/${encodeURIComponent(invitation.id)}/${action}`, { method: 'POST' });
+      if (!response.ok) {
+        invitationMessage = await apiErrorMessage(response, action === 'accept'
+          ? 'We couldn’t accept this invitation. Please try again.'
+          : 'We couldn’t decline this invitation. Please try again.');
+        await invalidateAll();
+        return;
+      }
+      if (action === 'accept') {
+        await goto(resolve('/home'), { invalidateAll: true });
+        return;
+      }
+      await invalidateAll();
+      invitationStatus = `You declined the invitation from ${invitation.organizationName}.`;
+    } catch {
+      invitationMessage = networkErrorMessage();
+    } finally {
+      invitationBusy = '';
+    }
+  }
+
+  function requestDecline(invitation: (typeof data.invitations)[number]) {
+    declining = invitation;
+    declineDialog?.open();
+  }
+
   // ---- Leave the business ----
   let leaveDialog = $state<ConfirmDialog>();
   let leaveMessage = $state('');
@@ -204,9 +245,44 @@
     confirmLabel="Leave" onconfirm={leaveBusiness} />
 {/if}
 
+<ConfirmDialog bind:this={declineDialog} title={`Decline the invitation from ${declining?.organizationName ?? ''}?`}
+  message="You won’t join this business. They can invite you again later."
+  confirmLabel="Decline" onconfirm={() => { if (declining) answerInvitation(declining, 'decline'); declining = null; }} />
+
 <div class="mx-auto max-w-2xl space-y-6">
   <h1 class="text-3xl font-medium tracking-tight">Settings</h1>
   <FormAlert message={oauthError} />
+
+  {#if data.invitations.length > 0 || invitationStatus || invitationMessage}
+    <section class={section} aria-labelledby="invitations-heading">
+      <h2 id="invitations-heading" class="text-lg font-medium">Invitations</h2>
+      <p class="mt-1 text-sm text-muted">Businesses that invited you to join their team. You’re only added if you accept.</p>
+      <div class="mt-3 space-y-3">
+        {#if invitationStatus}<p role="status" class="rounded-control border border-line bg-sage p-3 text-sm">{invitationStatus}</p>{/if}
+        <FormAlert message={invitationMessage} />
+      </div>
+      {#if data.invitations.length > 0}
+        <ul class="mt-2 divide-y divide-line">
+          {#each data.invitations as invitation (invitation.id)}
+            <li class="py-4">
+              <p class="font-medium">{invitation.organizationName}</p>
+              <p class="mt-1 text-sm text-muted">
+                {invitation.invitedByName || 'Someone'} invited you as {roleWithArticle(invitation.role)} · expires {formatExpiry(invitation.expiresAt)}
+              </p>
+              {#if data.business}
+                <p class="mt-2 text-sm text-muted">You’re already part of {data.business.name}. Leave it first to accept this one.</p>
+              {/if}
+              <div class="mt-3 flex flex-wrap gap-2">
+                <Button onclick={() => answerInvitation(invitation, 'accept')} disabled={Boolean(data.business) || (invitationBusy !== '' && invitationBusy !== invitation.id)}
+                  loading={invitationBusy === invitation.id} loadingLabel="Joining…">Accept<span class="sr-only"> invitation from {invitation.organizationName}</span></Button>
+                <Button variant="secondary" onclick={() => requestDecline(invitation)} disabled={invitationBusy !== ''}>Decline<span class="sr-only"> invitation from {invitation.organizationName}</span></Button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
 
   <section class={section} aria-labelledby="profile-heading">
     <h2 id="profile-heading" class="text-lg font-medium">Profile</h2>
