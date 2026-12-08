@@ -38,7 +38,7 @@
   async function isVerified(): Promise<boolean> {
     const { data } = await authClient.getSession({ query: { disableCookieCache: true } });
     if (!data?.user?.emailVerified) return false;
-    const url = new URL(page.url);
+    const url = new URL(page.url.href);
     url.searchParams.set('verified', '1');
     // Re-runs the loaders: the banner goes away, "Email verified" shows, and blocked actions work.
     await goto(url, { replace: true, refreshAll: true, reset: false });
