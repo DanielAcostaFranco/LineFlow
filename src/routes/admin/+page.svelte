@@ -5,6 +5,7 @@
   import QueuesSection from '#lib/components/admin/QueuesSection.svelte';
   import RatingsSection from '#lib/components/admin/RatingsSection.svelte';
   import TeamSection from '#lib/components/admin/TeamSection.svelte';
+  import OverviewMetrics from '#lib/components/admin/OverviewMetrics.svelte';
   import type { AdminInvitation, AdminMember, AdminQueue } from '#lib/client/admin-api.ts';
 
   let { data } = $props();
@@ -15,12 +16,6 @@
   let queues = $derived(data.queues.map((q): AdminQueue => ({ ...q, hostIds: 'hostIds' in q && Array.isArray(q.hostIds) ? (q.hostIds as string[]) : [] })));
   let canWrite = $derived(data.emailVerified);
 
-  let stats = $derived([
-    ['Team members', members.length],
-    ['Hosts', members.filter((m) => m.role === 'host').length],
-    ['Open queues', queues.filter((q) => q.status === 'open').length],
-    ['Waiting now', queues.reduce((sum, q) => sum + q.waitingCount, 0)]
-  ] as const);
 </script>
 
 <svelte:head><title>Admin | {data.organization.name} | LineFlow</title></svelte:head>
@@ -32,14 +27,7 @@
     {#if !canWrite}
       <p class="mt-4 rounded-control border border-line bg-sage p-3 text-sm">Verify your email to make changes. Until then you can view your team and queues.</p>
     {/if}
-    <dl class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {#each stats as [label, value] (label)}
-        <div class="rounded-xl border border-line bg-white p-4">
-          <dt class="text-xs text-muted">{label}</dt>
-          <dd class="mt-2 text-3xl font-medium tabular-nums">{value}</dd>
-        </div>
-      {/each}
-    </dl>
+    <OverviewMetrics metrics={data.metrics} {queues} />
   </section>
 
   <TeamSection {members} {invitations} organizationName={data.organization.name} myId={data.staff.id} {canWrite} />

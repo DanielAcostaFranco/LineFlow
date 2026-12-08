@@ -1,7 +1,7 @@
 import { buildDailySummaries, estimateFromSummaries, type QueueDailySummary } from './queue-daily-summaries';
 import { MongoServerError, ObjectId, type Collection, type Db, type Document, type ClientSession } from 'mongodb';
 import type { UserRole } from './schemas/user';
-import { QueueError, type EntryCounts, type QueueEntry, type QueueRecord, type QueueRepository } from './queue-domain';
+import { QueueError, type AdminMetricRow, type EntryCounts, type QueueEntry, type QueueRecord, type QueueRepository } from './queue-domain';
 import type {
   DirectoryUser, InvitationRecord, MemberRecord, OrganizationRecord, OrganizationRepository, UserDirectory
 } from './organization-domain';
@@ -88,6 +88,10 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
 
   return {
     async getDailySummaries(queueId) { return (await reconcile(queueId))!.daily; },
+    async listAdminDailySummaries(organizationId, days) {
+      if (!days.length) return [];
+      return summaries.find({ organizationId, $or: days }).toArray();
+    },
     async getServiceEstimate(queueId) { return (await reconcile(queueId))!.minutes; },
     async createQueue(queue) { await queues.insertOne(toDoc(queue)); },
     async getQueue(id) { return fromDoc<QueueRecord>(await queues.findOne({ _id: id })); },
@@ -138,6 +142,48 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
         result[row._id.queueId][row._id.status] = row.count;
       }
       return result;
+    },
+    async aggregateAdminMetrics(queueIds, start, end) {
+      if (!queueIds.length) return [];
+      const fields = ['joinedAt', 'calledAt', 'completedAt', 'noShowAt', 'skippedAt', 'leftAt'];
+      const inPeriod = (field: string) => ({ $and: [{ $gte: [`$${field}`, start] }, { $lte: [`$${field}`, end] }] });
+      const count = (condition: Document) => ({ $sum: { $cond: [condition, 1, 0] } });
+      const rows = await entries.aggregate<AdminMetricRow>([
+        { $match: { queueId: { $in: queueIds }, $or: [
+          { status: { $in: ['waiting', 'called'] } },
+          ...fields.map((field) => ({ [field]: { $gte: start, $lte: end } }))
+        ] } },
+        { $set: {
+          waitDuration: { $let: {
+            vars: {
+              joined: { $convert: { input: '$joinedAt', to: 'date', onError: null, onNull: null } },
+              called: { $convert: { input: '$calledAt', to: 'date', onError: null, onNull: null } }
+            },
+            in: { $cond: [
+              { $and: [inPeriod('calledAt'), { $ne: ['$$joined', null] }, { $ne: ['$$called', null] }, { $gte: ['$$called', '$$joined'] }] },
+              { $subtract: ['$$called', '$$joined'] }, null
+            ] }
+          } }
+        } },
+        { $group: {
+          _id: '$queueId',
+          waiting: count({ $eq: ['$status', 'waiting'] }),
+          called: count({ $eq: ['$status', 'called'] }),
+          oldestWaitingAt: { $min: { $cond: [
+            { $and: [{ $eq: ['$status', 'waiting'] }, { $lte: ['$joinedAt', end] }] }, '$joinedAt', null
+          ] } },
+          joinedToday: count(inPeriod('joinedAt')),
+          completedToday: count(inPeriod('completedAt')),
+          noShowToday: count(inPeriod('noShowAt')),
+          skippedToday: count(inPeriod('skippedAt')),
+          leftToday: count(inPeriod('leftAt')),
+          waitMilliseconds: { $sum: { $ifNull: ['$waitDuration', 0] } },
+          waitSamples: count({ $ne: ['$waitDuration', null] })
+        } },
+        { $project: { _id: 0, queueId: '$_id', waiting: 1, called: 1, oldestWaitingAt: 1, joinedToday: 1,
+          completedToday: 1, noShowToday: 1, skippedToday: 1, leftToday: 1, waitMilliseconds: 1, waitSamples: 1 } }
+      ]).toArray();
+      return rows;
     },
     async listEntries(queueId) {
       return (await entries.find({ queueId }).sort({ joinedAt: 1 }).toArray()).map((doc) => entryFromDoc(doc)!);
@@ -276,6 +322,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
     db.collection(COLLECTIONS.queues).createIndex({ organizationId: 1, hostIds: 1 }, { name: 'queues_org_hosts' }),
     db.collection(COLLECTIONS.queues).createIndex({ visibility: 1, status: 1 }, { name: 'queues_visibility_status' }),
     db.collection(COLLECTIONS.entries).createIndex({ queueId: 1, status: 1, joinedAt: 1 }, { name: 'queue_entries_queue_status_joined_at' }),
+    db.collection(COLLECTIONS.entries).createIndex({ queueId: 1, joinedAt: 1 }, { name: 'queue_entries_queue_joined_at' }),
     db.collection(COLLECTIONS.entries).createIndex({ customerId: 1, status: 1 }, { name: 'queue_entries_customer_status' }),
     db.collection(COLLECTIONS.entries).createIndex(
       { activeKey: 1 },
