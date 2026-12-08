@@ -2,7 +2,7 @@ import { redirect } from '@sveltejs/kit';
 import { resolve } from '$app/paths';
 import type { PageServerLoad } from './$types';
 
-/** Settings: profile, password, business logo (admins), connected accounts and account deletion. */
+/** Settings: profile, password, business link (admins), connected accounts and account deletion. */
 export const load = (async ({ locals, request }) => {
 	if (!locals.user) redirect(303, resolve('/login'));
 	const user = locals.user;
