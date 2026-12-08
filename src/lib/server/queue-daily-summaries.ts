@@ -23,8 +23,37 @@ export interface QueueDailySummary {
 }
 
 const time = (value?: string) => value ? Date.parse(value) : NaN;
-export function buildDailySummaries(queue: QueueRecord, entries: QueueEntry[], previous: QueueDailySummary[], now: number) {
+
+/** Local midnight (epoch ms) that starts business day `day` in `timeZone`. */
+export function businessDayStart(day: string, timeZone: string) {
+  let seed = Date.parse(`${day}T12:00:00Z`);
+  while (businessDate(seed, timeZone) !== day) seed += businessDate(seed, timeZone) < day ? 3600000 : -3600000;
+  return closingTimestamp(seed, timeZone, '00:00');
+}
+
+/**
+ * First business day whose summary can still change; every earlier day is already stored and
+ * finalized, so it never needs to be rebuilt. `undefined` means rebuild the whole history.
+ * - today and stored drafts (e.g. a visitor still waiting) are always rebuilt;
+ * - days that have visits but no stored summary (legacy or imported history) are backfilled;
+ * - summaries stored under another timezone force a full rebuild, as the day boundaries moved.
+ */
+export function firstDayToRebuild(today: string, timeZone: string, stored: Pick<QueueDailySummary, 'businessDate' | 'status' | 'timezone'>[], visitDays: string[]) {
+  if (stored.some(s => s.timezone !== timeZone)) return undefined;
+  const summarized = new Set(stored.map(s => s.businessDate));
+  const open = [today, ...stored.filter(s => s.status !== 'finalized').map(s => s.businessDate), ...visitDays.filter(day => !summarized.has(day))];
+  return open.sort()[0];
+}
+
+/**
+ * Rebuilds the daily summaries from the queue's visits.
+ * With `from`, only days on or after it are rebuilt and returned: `entries` must then hold every
+ * visit joined since that day started plus older visits still waiting at that moment, and
+ * `previous` summaries before `from` are finalized days, used only to seed the opening estimate.
+ */
+export function buildDailySummaries(queue: QueueRecord, entries: QueueEntry[], previous: QueueDailySummary[], now: number, from?: string) {
   const today = businessDate(now, queue.timezone);
+  const settled = from ? previous.filter(s => s.businessDate < from).sort((a, b) => a.businessDate.localeCompare(b.businessDate)) : [];
   const days = new Set([today, ...previous.map(s => s.businessDate)]);
   const events: { at: number; delta: number }[] = [];
   for (const entry of entries) {
@@ -37,7 +66,7 @@ export function buildDailySummaries(queue: QueueRecord, entries: QueueEntry[], p
   }
   const result: QueueDailySummary[] = [];
   for (const day of [...days].sort()) {
-    if (day > today) continue;
+    if (day > today || (from && day < from)) continue;
     const old = previous.find(s => s.businessDate === day);
     const visits = entries.filter(e => Number.isFinite(time(e.joinedAt)) && businessDate(time(e.joinedAt), queue.timezone) === day);
     const completed = visits.filter(e => e.status === 'completed');
@@ -48,9 +77,7 @@ export function buildDailySummaries(queue: QueueRecord, entries: QueueEntry[], p
     // Same-timestamp changes are simultaneous; do not manufacture a transient peak.
     const changes = new Map<number, number>();
     for (const e of events) changes.set(e.at, (changes.get(e.at) ?? 0) + e.delta);
-    let seed = Date.parse(`${day}T12:00:00Z`);
-    while (businessDate(seed, queue.timezone) !== day) seed += businessDate(seed, queue.timezone) < day ? 3600000 : -3600000;
-    const midnight = closingTimestamp(seed, queue.timezone, '00:00');
+    const midnight = businessDayStart(day, queue.timezone);
     // Include customers carried over at local midnight, even with no events today.
     changes.set(midnight, changes.get(midnight) ?? 0);
     for (const [at, delta] of [...changes].sort((a,b) => a[0] - b[0])) {
@@ -60,7 +87,7 @@ export function buildDailySummaries(queue: QueueRecord, entries: QueueEntry[], p
       waiting += delta;
       if (eventDay === day && waiting > peak) { peak = waiting; peakAt = new Date(at).toISOString(); }
     }
-    const source = [...result].reverse().find(s => s.status === 'finalized' && s.timedServiceCount >= MIN_SAMPLES && s.averageServiceSeconds !== null);
+    const source = [...settled, ...result].reverse().find(s => s.status === 'finalized' && s.timedServiceCount >= MIN_SAMPLES && s.averageServiceSeconds !== null);
     const finalized = (day < today || queue.status === 'closed' || queue.admissionClosedOn === day) && !visits.some(e => e.status === 'waiting' || e.status === 'called');
     const stamp = new Date(now).toISOString();
     result.push({
