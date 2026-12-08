@@ -72,6 +72,43 @@ describe.skipIf(!uri)('MongoDB stores (integration)', () => {
     expect(await repo.getEntry(first.id)).not.toHaveProperty('activeKey');
   });
 
+  it('aggregates only selected queues, retaining old waiting tickets and valid call durations', async () => {
+    const repo = createMongoQueueRepository(db);
+    const q = queue();
+    const other = queue();
+    await repo.createQueue(q);
+    await repo.createQueue(other);
+    await repo.createEntry({ ...entry(q.id, 'old'), joinedAt: '2026-03-08T06:00:00.000Z' });
+    await repo.createEntry({ ...entry(q.id, 'done'), status: 'completed', joinedAt: '2026-03-08T06:50:00.000Z',
+      calledAt: '2026-03-08T07:10:00.000Z', completedAt: '2026-03-08T08:00:00.000Z' });
+    await repo.createEntry({ ...entry(q.id, 'bad'), status: 'completed', joinedAt: '2026-03-08T08:00:00.000Z',
+      calledAt: '2026-03-08T07:30:00.000Z' });
+    await repo.createEntry({ ...entry(other.id, 'other'), joinedAt: '2026-03-08T07:00:00.000Z' });
+    expect(await repo.aggregateAdminMetrics([q.id], '2026-03-08T07:00:00.000Z', '2026-03-08T09:00:00.000Z')).toEqual([{
+      queueId: q.id, waiting: 1, called: 0, oldestWaitingAt: '2026-03-08T06:00:00.000Z',
+      joinedToday: 1, completedToday: 1, noShowToday: 0, skippedToday: 0, leftToday: 0,
+      waitMilliseconds: 1_200_000, waitSamples: 1
+    }]);
+  });
+
+  it('reads daily summaries only for the requested organization and queue business dates', async () => {
+    const repo = createMongoQueueRepository(db);
+    const q = queue();
+    const other = { ...queue(), organizationId: 'other' };
+    await repo.createQueue(q);
+    await repo.createQueue(other);
+    await repo.createEntry({ ...entry(q.id, 'summary'), status: 'completed', joinedAt: '2026-03-08T07:00:00.000Z',
+      calledAt: '2026-03-08T07:05:00.000Z', serviceStartedAt: '2026-03-08T07:06:00.000Z',
+      completedAt: '2026-03-08T07:16:00.000Z' });
+    await repo.createEntry({ ...entry(other.id, 'summary-other'), joinedAt: '2026-03-08T07:00:00.000Z' });
+    const rows = await repo.listAdminDailySummaries('org', [
+      { queueId: q.id, businessDate: '2026-03-08' }, { queueId: other.id, businessDate: '2026-03-08' }
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ queueId: q.id, organizationId: 'org', timedServiceCount: 1, totalServiceSeconds: 600 });
+    expect(await repo.listAdminDailySummaries('org', [])).toEqual([]);
+  });
+
   it('allows only one active organization membership per user', async () => {
     const repo = createMongoOrganizationRepository(db);
     const member = { organizationId: 'org', userId: 'u1', role: 'host' as const, status: 'active' as const, addedBy: 'ana', createdAt: '', updatedAt: '' };
