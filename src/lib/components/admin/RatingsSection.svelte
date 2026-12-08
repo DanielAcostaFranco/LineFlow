@@ -18,7 +18,7 @@
 
 <section id="ratings" aria-labelledby="ratings-heading" class="scroll-mt-4">
   <p class="text-xs font-medium tracking-[0.12em] text-muted uppercase">Feedback</p>
-  <h2 id="ratings-heading" class="mt-1 text-2xl font-medium tracking-tight">Customer ratings</h2>
+  <h1 id="ratings-heading" class="mt-1 text-3xl font-medium tracking-tight">Customer ratings</h1>
   <p class="mt-1 text-sm text-muted">
     {#if overall === null}No ratings yet. Customers can rate their visit after it’s completed.
     {:else}{overall} ★ across all queues · {total} {total === 1 ? 'rating' : 'ratings'}{/if}

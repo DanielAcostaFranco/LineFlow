@@ -133,7 +133,7 @@
 
 <section id="queues" aria-labelledby="queues-heading" class="scroll-mt-4">
   <p class="text-xs font-medium tracking-[0.12em] text-muted uppercase">Queues</p>
-  <h2 id="queues-heading" class="mt-1 text-2xl font-medium tracking-tight">Queues and hosts</h2>
+  <h1 id="queues-heading" class="mt-1 text-3xl font-medium tracking-tight">Queues and hosts</h1>
 
   <div class="mt-4 space-y-3">
     {#if status}<p role="status" class="rounded-control border border-line bg-sage p-3 text-sm">{status}</p>{/if}
@@ -222,7 +222,7 @@
     {:else}
     <form novalidate onsubmit={create} aria-labelledby="create-heading" class="space-y-4 rounded-control border border-line bg-white p-5">
       <div>
-        <h3 id="create-heading" class="font-medium">Create a queue</h3>
+        <h2 id="create-heading" class="font-medium">Create a queue</h2>
         <p class="mt-1 text-sm text-muted">New queues start paused until a host opens them.</p>
       </div>
       <div><TextField id="queue-name" label="Queue name" bind:value={name} error={errors.name} /></div>
