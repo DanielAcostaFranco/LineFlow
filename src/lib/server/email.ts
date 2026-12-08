@@ -171,3 +171,39 @@ export function verificationEmail(user: { name: string; email: string }, url: st
 </div>`
 	};
 }
+
+export interface InvitationDetails {
+	to: string;
+	organizationName: string;
+	inviterName?: string;
+	role: 'admin' | 'host';
+	/** Absolute link to /invite/{token}. */
+	url: string;
+}
+
+export function invitationEmail({ to, organizationName, inviterName, role, url }: InvitationDetails): EmailMessage {
+	const who = inviterName?.trim() || 'Someone';
+	const roleLabel = role === 'admin' ? 'an admin' : 'a host';
+	return {
+		to,
+		subject: `${who} invited you to ${organizationName} on LineFlow`,
+		text: `Hi,\n\n${who} invited you to join ${organizationName} on LineFlow as ${roleLabel}.\n\nAccept the invitation (you can create your account there):\n${url}\n\nUse this email address (${to}) when you sign up or log in. The link expires in 7 days. If you weren't expecting this, you can ignore this email.`,
+		html: `<div style="font-family:system-ui,sans-serif;color:#243e32;max-width:480px">
+<p>Hi,</p>
+<p><strong>${escapeHtml(who)}</strong> invited you to join <strong>${escapeHtml(organizationName)}</strong> on LineFlow as ${roleLabel}.</p>
+<p><a href="${escapeHtml(url)}" style="display:inline-block;background:#244e3b;color:#fff;padding:12px 18px;border-radius:6px;text-decoration:none">Accept invitation</a></p>
+<p style="color:#54645a;font-size:14px">You can create your account from that link. Use this email address (${escapeHtml(to)}) when you sign up or log in. The link expires in 7 days. If you weren't expecting this, you can ignore this email.</p>
+</div>`
+	};
+}
+
+/** Emails an invitation. Returns false instead of throwing when it can't be sent, so the link still works. */
+export async function sendInvitationEmail(details: InvitationDetails, send: (message: EmailMessage) => Promise<void> = sendEmail): Promise<boolean> {
+	try {
+		await send(invitationEmail(details));
+		return true;
+	} catch (error) {
+		console.error('Could not email invitation', error instanceof Error ? error.message : error);
+		return false;
+	}
+}
