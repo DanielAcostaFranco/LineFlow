@@ -7,6 +7,7 @@
   let { organizationName, staffName, children }: { organizationName: string; staffName: string; children: Snippet } = $props();
   const links = [
     { href: resolve('/admin'), label: 'Overview' },
+    { href: resolve('/admin/metrics'), label: 'Metrics' },
     { href: resolve('/admin/queues'), label: 'Queues' },
     { href: resolve('/admin/team'), label: 'Team' },
     { href: resolve('/admin/ratings'), label: 'Ratings' },
