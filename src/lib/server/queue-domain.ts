@@ -241,7 +241,7 @@ export function canHostQueue(actor: Actor, queue: QueueRecord): boolean {
 /** Staff (admins and hosts) must verify their email before changing anything. */
 export function assertStaffVerified(actor: Actor): void {
   if (!actor.verifiedEmail) {
-    throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to do this. Check your inbox for the link.');
+    throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to do this. Check your inbox (or spam folder) for the link.');
   }
 }
 
@@ -503,7 +503,7 @@ export async function joinQueue(
     if (access !== 'guest') throw new QueueError(401, 'ACCOUNT_REQUIRED', 'Log in or create an account to join this queue.');
     customerName = parseInput(GuestJoinSchema, rawInput).name;
   } else if ((access === 'verified_account' || access === 'organization_email') && !actor.verifiedEmail) {
-    throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to join this queue. Check your inbox for the link.');
+    throw new QueueError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email to join this queue. Check your inbox (or spam folder) for the link.');
   }
   if (access === 'organization_email' && !emailMatchesDomains(actor.email, queue.allowedEmailDomains ?? [])) {
     const list = (queue.allowedEmailDomains ?? []).map((domain) => `@${domain}`).join(' or ');

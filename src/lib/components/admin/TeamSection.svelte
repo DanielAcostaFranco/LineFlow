@@ -85,6 +85,8 @@
   let emailError = $state('');
   let offerInvite = $state(false);
   let inviteLink = $state('');
+  let invitedEmail = $state('');
+  let inviteEmailSent = $state(false);
   let copied = $state(false);
   let showAdd = $state(false);
 
@@ -117,14 +119,21 @@
     } finally { busy = false; }
   }
 
-  async function invite() {
-    if (!validEmail()) return;
+  /** Emails the invitation; the link is also shown so it can be shared another way. */
+  async function invite(to = email.trim(), inviteRole = role) {
+    if (to === email.trim() && !validEmail()) return;
     let link = '';
+    let sent = false;
     const ok = await run(async () => {
-      const result = await adminRequest<{ acceptPath: string }>('POST', '/api/organization/invitations', { email: email.trim(), role });
+      const result = await adminRequest<{ acceptPath: string; emailSent: boolean }>('POST', '/api/organization/invitations', { email: to, role: inviteRole });
       link = new URL(result.acceptPath, location.origin).href;
-    }, `Invitation created for ${email.trim()}. Copy the link below and send it to them.`);
-    if (ok) { inviteLink = link; offerInvite = false; email = ''; copied = false; }
+      sent = result.emailSent;
+    }, '');
+    if (!ok) return;
+    status = sent
+      ? `Invitation sent to ${to}. Ask them to check their spam folder if they don't see it.`
+      : `Invitation created for ${to}, but we couldn't email it. Copy the link below and send it to them.`;
+    showAdd = true; inviteLink = link; invitedEmail = to; inviteEmailSent = sent; offerInvite = false; email = ''; copied = false;
   }
 
   async function copyLink() {
@@ -206,7 +215,7 @@
     {:else}
     <form novalidate onsubmit={add} class="rounded-control border border-line bg-white p-5" aria-labelledby="add-heading">
       <h3 id="add-heading" class="font-medium">Add someone</h3>
-      <p class="mt-1 text-sm text-muted">Add a person who already has a LineFlow account, or invite them by email.</p>
+      <p class="mt-1 text-sm text-muted">Add a person who already has a LineFlow account. If they don’t have one yet, we’ll email them an invitation.</p>
       <div class="mt-4 grid gap-4 sm:grid-cols-[1fr_8rem]">
         <div><TextField id="team-email" label="Email address" type="email" autocomplete="off" bind:value={email} error={emailError} /></div>
         <label class="text-sm font-medium">Role
@@ -221,13 +230,15 @@
       </div>
       {#if offerInvite}
         <div role="alert" class="mt-4 rounded-control border border-line bg-sage p-3 text-sm">
-          No LineFlow account uses {email.trim()} yet.
-          <div class="mt-2"><Button variant="secondary" onclick={invite} loading={busy} loadingLabel="Creating…">Create an invite link instead</Button></div>
+          No LineFlow account uses {email.trim()} yet. Send them an invitation by email: they’ll get a link to create their account and join your team.
+          <div class="mt-2"><Button onclick={() => invite()} loading={busy} loadingLabel="Sending…">Send invitation</Button></div>
         </div>
       {/if}
       {#if inviteLink}
         <div class="mt-4 rounded-control border border-line bg-canvas p-3 text-sm">
-          <label for="invite-link" class="font-medium">Invite link (shown once, expires in 7 days)</label>
+          <p class="font-medium">{inviteEmailSent ? `Invitation emailed to ${invitedEmail}.` : `We couldn’t email ${invitedEmail}.`}</p>
+          <label for="invite-link" class="mt-2 block">{inviteEmailSent ? 'You can also share this link with them another way (text, chat…):' : 'Send them this link yourself:'}
+            <span class="text-muted">only {invitedEmail} can use it, shown once, expires in 7 days.</span></label>
           <div class="mt-2 flex flex-wrap gap-2">
             <input id="invite-link" readonly value={inviteLink} class="min-h-11 min-w-0 flex-1 rounded-control border border-muted bg-white px-3" />
             <Button variant="secondary" onclick={copyLink}>{copied ? 'Copied' : 'Copy link'}</Button>
@@ -249,8 +260,12 @@
                 <p class="truncate text-sm font-medium">{invitation.email}</p>
                 <p class="text-xs text-muted">{roleLabel(invitation.role)} · expires {formatDate(invitation.expiresAt)}</p>
               </div>
-              <button type="button" disabled={!canWrite || busy} onclick={() => requestRevoke(invitation)}
-                class="min-h-11 text-sm underline underline-offset-4 disabled:opacity-50">Cancel<span class="sr-only"> invitation for {invitation.email}</span></button>
+              <div class="flex gap-4">
+                <button type="button" disabled={!canWrite || busy} onclick={() => invite(invitation.email, invitation.role)}
+                  class="min-h-11 text-sm underline underline-offset-4 disabled:opacity-50">Resend<span class="sr-only"> invitation to {invitation.email}</span></button>
+                <button type="button" disabled={!canWrite || busy} onclick={() => requestRevoke(invitation)}
+                  class="min-h-11 text-sm underline underline-offset-4 disabled:opacity-50">Cancel<span class="sr-only"> invitation for {invitation.email}</span></button>
+              </div>
             </li>
           {/each}
         </ul>
