@@ -67,6 +67,8 @@ export function authErrorMessage(error: AuthClientError, fallback: string): stri
 			return 'That password isn’t right.';
 		case 'SESSION_EXPIRED':
 			return 'For your security, log out and back in, then try again.';
+		case 'INVALID_TOKEN':
+			return 'This reset link is invalid or has expired. Ask for a new one.';
 		case 'CREDENTIAL_ACCOUNT_NOT_FOUND':
 			return 'This account signs in with Google, so it has no password.';
 		case 'INVALID_IMAGE':
@@ -105,7 +107,7 @@ export async function apiErrorMessage(response: Response, fallback: string): Pro
 }
 
 /** Builds an auth page link that keeps `redirectTo` (and optionally a prefilled email). */
-export function authLink(path: '/login' | '/signup', redirectTo: string | null, email?: string | null): string {
+export function authLink(path: '/login' | '/signup' | '/forgot-password', redirectTo: string | null, email?: string | null): string {
 	const params = new URLSearchParams();
 	if (redirectTo) params.set('redirectTo', redirectTo);
 	if (email) params.set('email', email);

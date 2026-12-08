@@ -10,9 +10,8 @@
   import PasswordRules from '#lib/components/PasswordRules.svelte';
   import TextField from '#lib/components/TextField.svelte';
   import { authClient } from '#lib/client/auth.ts';
-  import { apiErrorMessage, authErrorMessage, networkErrorMessage, validateName, validateOrganizationName, validatePassword } from '#lib/client/auth-forms.ts';
+  import { apiErrorMessage, authErrorMessage, networkErrorMessage, validateName, validatePassword } from '#lib/client/auth-forms.ts';
   import { oauthErrorMessage } from '#lib/client/oauth.ts';
-  import { brandColorProblem, brandStyle, DEFAULT_BRAND_COLOR } from '#lib/brand.ts';
 
   let { data } = $props();
 
@@ -53,81 +52,6 @@
       return null;
     } catch {
       return networkErrorMessage();
-    }
-  }
-
-  async function saveLogo(logo: string | null): Promise<string | null> {
-    try {
-      const response = await fetch('/api/organization', {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ logo })
-      });
-      if (!response.ok) return apiErrorMessage(response, 'We couldn’t save the logo.');
-      await invalidateAll();
-      return null;
-    } catch {
-      return networkErrorMessage();
-    }
-  }
-
-  // ---- Business name (admins) ----
-  // svelte-ignore state_referenced_locally
-  let businessName = $state(data.business?.name ?? '');
-  let businessNameError = $state<string | undefined>();
-  let businessNameStatus = $state('');
-  let savingBusinessName = $state(false);
-
-  async function saveBusinessName(event: SubmitEvent) {
-    event.preventDefault();
-    businessNameStatus = '';
-    businessNameError = validateOrganizationName(businessName);
-    if (businessNameError) return;
-    savingBusinessName = true;
-    try {
-      const response = await fetch('/api/organization', {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: businessName.trim() })
-      });
-      if (!response.ok) { businessNameError = await apiErrorMessage(response, 'We couldn’t save the name.'); return; }
-      await invalidateAll();
-      businessName = businessName.trim();
-      businessNameStatus = 'Name saved.';
-    } catch {
-      businessNameError = networkErrorMessage();
-    } finally {
-      savingBusinessName = false;
-    }
-  }
-
-  // ---- Brand color (customer join and ticket pages) ----
-  // svelte-ignore state_referenced_locally
-  let brandColor = $state(data.business?.brandColor ?? DEFAULT_BRAND_COLOR);
-  let savedColor = $derived(data.business?.brandColor ?? DEFAULT_BRAND_COLOR);
-  let colorProblem = $derived(brandColorProblem(brandColor));
-  let savingColor = $state(false);
-  let colorMessage = $state('');
-  let colorStatus = $state('');
-
-  async function saveBrandColor(color: string | null) {
-    savingColor = true;
-    colorMessage = '';
-    colorStatus = '';
-    try {
-      const response = await fetch('/api/organization', {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ brandColor: color })
-      });
-      if (!response.ok) { colorMessage = await apiErrorMessage(response, 'We couldn’t save the color.'); return; }
-      await invalidateAll();
-      brandColor = color ?? DEFAULT_BRAND_COLOR;
-      colorStatus = color ? 'Color saved.' : 'Back to LineFlow green.';
-    } catch {
-      colorMessage = networkErrorMessage();
-    } finally {
-      savingColor = false;
     }
   }
 
@@ -306,40 +230,8 @@
     <section class={section} aria-labelledby="business-heading">
       <h2 id="business-heading" class="text-lg font-medium">Business</h2>
       {#if data.business.role === 'admin'}
-        <div class="mt-5">
-          <ImagePicker id="business-logo" label={`${data.business.name} logo`} image={data.business.logo} fallback={initials(data.business.name)} shape="logo" onchange={saveLogo} />
-          <p class="mt-2 text-sm text-muted">Square, wide or tall: your logo keeps its shape. A PNG with a transparent background looks best.</p>
-        </div>
-        <form novalidate class="mt-6 space-y-3" onsubmit={saveBusinessName}>
-          <TextField id="business-name" label="Business name" autocomplete="organization" bind:value={businessName} error={businessNameError}
-            oninput={() => { businessNameError = undefined; businessNameStatus = ''; }} />
-          <p class="text-sm text-muted">Customers see this name when they join your lines. Your organization code stays the same.</p>
-          <div class="flex items-center gap-3">
-            <Button type="submit" variant="secondary" loading={savingBusinessName} loadingLabel="Saving…" disabled={businessName.trim() === data.business.name}>Save name</Button>
-            {#if businessNameStatus}<p role="status" class="text-sm text-action">{businessNameStatus}</p>{/if}
-          </div>
-        </form>
-        <div class="mt-6">
-          <label for="brand-color" class="font-medium">Brand color</label>
-          <p class="mt-1 text-sm text-muted">Your logo and this color appear on the pages customers see when they join a line, so it looks like your own app.</p>
-          <div class="mt-3 flex flex-wrap items-center gap-3">
-            <input id="brand-color" type="color" bind:value={brandColor} aria-describedby="brand-color-problem"
-              class="h-11 w-16 cursor-pointer rounded-control border border-line bg-white p-1" />
-            <span class="font-mono text-sm uppercase">{brandColor}</span>
-            <span style={brandStyle(brandColor)} aria-hidden="true"
-              class="inline-flex min-h-11 items-center rounded-control bg-action px-4 text-sm font-medium text-white">Join the line</span>
-          </div>
-          {#if colorProblem}<p id="brand-color-problem" class="mt-2 text-sm text-red-700">{colorProblem}</p>{/if}
-          <div class="mt-3"><FormAlert message={colorMessage} /></div>
-          <div class="mt-3 flex flex-wrap items-center gap-3">
-            <Button variant="secondary" loading={savingColor} loadingLabel="Saving…" disabled={!!colorProblem || brandColor === savedColor}
-              onclick={() => saveBrandColor(brandColor)}>Save color</Button>
-            {#if data.business.brandColor}
-              <button type="button" class="min-h-11 text-sm underline underline-offset-4" disabled={savingColor} onclick={() => saveBrandColor(null)}>Use LineFlow green</button>
-            {/if}
-            {#if colorStatus}<p role="status" class="text-sm text-action">{colorStatus}</p>{/if}
-          </div>
-        </div>
+        <p class="mt-1 text-sm text-muted">You’re an admin at {data.business.name}. Its name, logo and brand color are in the admin workspace.</p>
+        <a href={resolve('/admin/settings')} class="mt-3 inline-flex min-h-11 items-center text-sm underline underline-offset-4">Business settings</a>
       {:else}
         <p class="mt-1 text-sm text-muted">You’re a host at {data.business.name}.</p>
       {/if}
@@ -347,7 +239,7 @@
         <h3 class="font-medium">Leave {data.business.name}</h3>
         {#if data.business.isOwner}
           <p class="mt-1 text-sm text-muted">You own this business. Make another admin the owner from the Team page, then you can leave.</p>
-          <a href={resolve('/admin')} class="mt-3 inline-flex min-h-11 items-center text-sm underline underline-offset-4">Go to Team</a>
+          <a href={resolve('/admin/team')} class="mt-3 inline-flex min-h-11 items-center text-sm underline underline-offset-4">Go to Team</a>
         {:else}
           <p class="mt-1 text-sm text-muted">You’ll lose access to its queues. Your account stays.</p>
           <FormAlert message={leaveMessage} />

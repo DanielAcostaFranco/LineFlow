@@ -172,6 +172,35 @@ export function verificationEmail(user: { name: string; email: string }, url: st
 	};
 }
 
+export function passwordResetEmail(user: { name: string; email: string }, url: string): EmailMessage {
+	const name = user.name?.trim() || 'there';
+	return {
+		to: user.email,
+		subject: 'Reset your LineFlow password',
+		text: `Hi ${name},\n\nSomeone asked to reset the password for your LineFlow account. Choose a new password here:\n${url}\n\nThis link expires in 1 hour and works once. If you didn't ask for this, you can ignore this email; your password won't change.`,
+		html: `<div style="font-family:system-ui,sans-serif;color:#243e32;max-width:480px">
+<p>Hi ${escapeHtml(name)},</p>
+<p>Someone asked to reset the password for your LineFlow account.</p>
+<p><a href="${escapeHtml(url)}" style="display:inline-block;background:#244e3b;color:#fff;padding:12px 18px;border-radius:6px;text-decoration:none">Choose a new password</a></p>
+<p style="color:#54645a;font-size:14px">This link expires in 1 hour and works once. If you didn't ask for this, you can ignore this email; your password won't change.</p>
+</div>`
+	};
+}
+
+/**
+ * Emails a reset link. Never throws: the answer to "forgot password" must look the same whether
+ * or not the account exists, so a failed send is only logged.
+ */
+export async function sendPasswordResetEmail(user: { name: string; email: string }, url: string, send: (message: EmailMessage) => Promise<void> = sendEmail): Promise<boolean> {
+	try {
+		await send(passwordResetEmail(user, url));
+		return true;
+	} catch (error) {
+		console.error('Could not email password reset link', error instanceof Error ? error.message : error);
+		return false;
+	}
+}
+
 export interface InvitationDetails {
 	to: string;
 	organizationName: string;

@@ -153,7 +153,7 @@
 
 <section id="team" aria-labelledby="team-heading" class="scroll-mt-4">
   <p class="text-xs font-medium tracking-[0.12em] text-muted uppercase">People</p>
-  <h2 id="team-heading" class="mt-1 text-2xl font-medium tracking-tight">Team and roles</h2>
+  <h1 id="team-heading" class="mt-1 text-3xl font-medium tracking-tight">Team and roles</h1>
   <p class="mt-1 text-sm text-muted">Admins manage the team and every queue. Hosts run the queues they’re assigned to.</p>
 
   <div class="mt-4 space-y-3">
@@ -214,7 +214,7 @@
       </button>
     {:else}
     <form novalidate onsubmit={add} class="rounded-control border border-line bg-white p-5" aria-labelledby="add-heading">
-      <h3 id="add-heading" class="font-medium">Add someone</h3>
+      <h2 id="add-heading" class="font-medium">Add someone</h2>
       <p class="mt-1 text-sm text-muted">Add a person who already has a LineFlow account. If they don’t have one yet, we’ll email them an invitation.</p>
       <div class="mt-4 grid gap-4 sm:grid-cols-[1fr_8rem]">
         <div><TextField id="team-email" label="Email address" type="email" autocomplete="off" bind:value={email} error={emailError} /></div>
@@ -249,7 +249,7 @@
     {/if}
 
     <section aria-labelledby="invites-heading" class="rounded-control border border-line bg-white p-5">
-      <h3 id="invites-heading" class="font-medium">Pending invitations</h3>
+      <h2 id="invites-heading" class="font-medium">Pending invitations</h2>
       {#if invitations.length === 0}
         <p class="mt-2 text-sm text-muted">No pending invitations.</p>
       {:else}
