@@ -1,13 +1,17 @@
 import { redirect } from '@sveltejs/kit';
 import { resolve } from '$app/paths';
+import { actorFrom } from '../../lib/server/api';
 import type { PageServerLoad } from './$types';
 
-/** Settings: profile, password, business link (admins), connected accounts and account deletion. */
-export const load = (async ({ locals, request }) => {
+/** Settings: profile, invitations, password, business link (admins), connected accounts and account deletion. */
+export const load = (async (event) => {
+	const { locals, request } = event;
 	if (!locals.user) redirect(303, resolve('/login'));
 	const user = locals.user;
 
-	const [{ getAuth }, { deps }] = await Promise.all([import('../../lib/server/auth'), import('../../lib/server/queue-repository')]);
+	const [{ getAuth }, { deps }, { listMyInvitations }] = await Promise.all([
+		import('../../lib/server/auth'), import('../../lib/server/queue-repository'), import('../../lib/server/organization-domain')
+	]);
 	const auth = await getAuth();
 	const accounts = await auth.api.listUserAccounts({ headers: request.headers }).catch(() => []);
 	const providers = accounts.map((account) => account.providerId);
@@ -26,10 +30,13 @@ export const load = (async ({ locals, request }) => {
 		}
 	}
 
+	const invitations = await listMyInvitations(deps, actorFrom(event));
+
 	return {
 		profile: { name: user.name, email: user.email, image: user.image ?? null, emailVerified: user.emailVerified },
 		hasPassword: providers.includes('credential'),
 		hasGoogle: providers.includes('google'),
-		business
+		business,
+		invitations
 	};
 }) satisfies PageServerLoad;

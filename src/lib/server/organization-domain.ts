@@ -26,11 +26,22 @@ export function customerAccessOf(organization: Pick<OrganizationRecord, 'custome
   return organization?.customerAccess ?? DEFAULT_CUSTOMER_ACCESS;
 }
 
+/**
+ * Whether customers can look up the business by its code and see its public queues.
+ * Off by default (and for organizations created before the setting existed): a private company
+ * may not want to be discoverable; people still join through a queue's own link or QR.
+ */
+export function publicDirectoryOf(organization: Pick<OrganizationRecord, 'publicDirectory'> | null | undefined): boolean {
+  return organization?.publicDirectory === true;
+}
+
 export interface OrganizationRecord {
   id: string;
   name: string;
-  /** Short shareable code customers can use to find the organization. */
+  /** Short shareable code customers can use to find the organization, when `publicDirectory` is on. */
   publicCode: string;
+  /** Missing on older organizations; read it with `publicDirectoryOf` (default off). */
+  publicDirectory?: boolean;
   timezone: string;
   /** Missing on organizations created before this setting existed; read it with `customerAccessOf`. */
   customerAccess?: CustomerAccess;
@@ -63,13 +74,14 @@ export interface InvitationRecord {
   role: MemberRole;
   /** SHA-256 of the invitation token. The raw token is only returned once, at creation. */
   tokenHash: string;
-  status: 'pending' | 'accepted' | 'revoked';
+  status: 'pending' | 'accepted' | 'declined' | 'revoked';
   invitedBy: string;
   expiresAt: string;
   createdAt: string;
   acceptedAt?: string;
   acceptedBy?: string;
   revokedAt?: string;
+  declinedAt?: string;
 }
 
 export interface DirectoryUser {
@@ -101,6 +113,8 @@ export interface OrganizationRepository {
   getInvitation(id: string): Promise<InvitationRecord | null>;
   findInvitationByTokenHash(tokenHash: string): Promise<InvitationRecord | null>;
   listPendingInvitations(organizationId: string): Promise<InvitationRecord[]>;
+  /** Pending invitations sent to this (normalized) email, from any organization. */
+  listPendingInvitationsForEmail(email: string): Promise<InvitationRecord[]>;
 }
 
 export interface OrganizationDeps {
@@ -147,6 +161,8 @@ const UpdateOrganizationInputSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   timezone: TimezoneSchema.optional(),
   customerAccess: z.enum(CUSTOMER_ACCESS_MODES).optional(),
+  /** Let customers find the business and its public queues with the organization code. */
+  publicDirectory: z.boolean().optional(),
   /** A data URL to set the logo, or null to remove it. */
   logo: LogoSchema.nullable().optional(),
   /** A hex color like #1a4fa0, or null to go back to LineFlow green. */
@@ -217,7 +233,7 @@ export async function createOrganization(deps: OrganizationDeps, actor: Actor, r
   }
   const timestamp = now();
   const organization: OrganizationRecord = {
-    id: randomUUID(), name: input.name, publicCode: publicCode(), timezone: input.timezone,
+    id: randomUUID(), name: input.name, publicCode: publicCode(), publicDirectory: false, timezone: input.timezone,
     customerAccess: input.customerAccess, status: 'active', ownerId: actor.id, createdAt: timestamp, updatedAt: timestamp
   };
   await deps.organizations.createOrganization(organization);
@@ -229,7 +245,7 @@ export async function createOrganization(deps: OrganizationDeps, actor: Actor, r
 export async function getMyOrganization(deps: OrganizationDeps, actor: Actor) {
   if (!actor.organizationId) throw new QueueError(404, 'NO_ORGANIZATION', 'You do not belong to an organization.');
   const stored = await requireOrganization(deps, actor.organizationId);
-  const organization = { ...stored, customerAccess: customerAccessOf(stored) };
+  const organization = { ...stored, customerAccess: customerAccessOf(stored), publicDirectory: publicDirectoryOf(stored) };
   const emailVerified = actor.verifiedEmail;
   if (actor.role !== 'admin') return { organization, role: actor.role, emailVerified };
   return {
@@ -269,24 +285,6 @@ export async function listMembers(deps: OrganizationDeps, actor: Actor) {
       joinedAt: member.createdAt
     };
   }));
-}
-
-/** Adds someone who already has a LineFlow account, by email. */
-export async function addMember(deps: OrganizationDeps, actor: Actor, rawInput: unknown) {
-  const organizationId = assertAdmin(actor);
-  const { email, role } = parseInput(MemberInputSchema, rawInput);
-  const user = await deps.users.findByEmail(email);
-  if (!user) {
-    throw new QueueError(404, 'USER_NOT_FOUND', 'No account uses that email yet. Send an invitation instead.');
-  }
-  const existing = await deps.organizations.getActiveMembership(user.id);
-  if (existing) {
-    throw existing.organizationId === organizationId
-      ? new QueueError(409, 'ALREADY_MEMBER', 'That person is already in your organization.')
-      : new QueueError(409, 'MEMBER_OF_OTHER_ORGANIZATION', 'That person already belongs to another organization.');
-  }
-  const member = await addMembership(deps, organizationId, user.id, role, actor.id);
-  return { userId: user.id, name: user.name, email: user.email, role: member.role, isOwner: false, joinedAt: member.createdAt };
 }
 
 export async function changeMemberRole(deps: OrganizationDeps, actor: Actor, userId: string, rawInput: unknown) {
@@ -356,12 +354,13 @@ export async function leaveOrganization(deps: OrganizationDeps, actor: Actor): P
 }
 
 // ---------------------------------------------------------------------------
-// Invitations (for people who may not have an account yet)
+// Invitations (the only way to join an organization someone else created)
 // ---------------------------------------------------------------------------
 
 /**
- * Creates an invitation and returns the raw token once. The admin shares
- * `/invite/<token>`; the invitee signs in (or signs up) with the invited email and accepts.
+ * Creates an invitation and returns the raw token once. Nobody joins until they accept:
+ * the invitee opens `/invite/<token>` (signing up first if they have no account yet) or,
+ * if they already have an account, accepts it from their Settings page.
  * Re-inviting the same email replaces the previous pending invitation.
  */
 export async function createInvitation(deps: OrganizationDeps, actor: Actor, rawInput: unknown) {
@@ -394,12 +393,44 @@ export async function revokeInvitation(deps: OrganizationDeps, actor: Actor, inv
   await deps.organizations.updateInvitation({ ...invitation, status: 'revoked', revokedAt: now() });
 }
 
-async function requirePendingInvitation(deps: OrganizationDeps, token: string): Promise<InvitationRecord> {
-  const invitation = await deps.organizations.findInvitationByTokenHash(hashToken(token));
+function assertPending(invitation: InvitationRecord | null): InvitationRecord {
   if (!invitation || invitation.status === 'revoked') throw new QueueError(404, 'INVITATION_NOT_FOUND', 'This invitation is not valid.');
   if (invitation.status === 'accepted') throw new QueueError(409, 'INVITATION_USED', 'This invitation was already used.');
+  if (invitation.status === 'declined') throw new QueueError(409, 'INVITATION_DECLINED', 'This invitation was declined. Ask your admin for a new one.');
   if (invitation.expiresAt < now()) throw new QueueError(410, 'INVITATION_EXPIRED', 'This invitation has expired. Ask your admin for a new one.');
   return invitation;
+}
+
+async function requirePendingInvitation(deps: OrganizationDeps, token: string): Promise<InvitationRecord> {
+  return assertPending(await deps.organizations.findInvitationByTokenHash(hashToken(token)));
+}
+
+/**
+ * An invitation picked from the signed-in user's own list (by id, without the token). Only
+ * the invited email can see or act on it, and only once that email is verified: anyone can
+ * sign up with an address they don't own, but only its owner can verify it.
+ */
+async function requireMyInvitation(deps: OrganizationDeps, actor: Actor, invitationId: string): Promise<InvitationRecord> {
+  const invitation = await deps.organizations.getInvitation(invitationId);
+  if (!invitation || !actor.verifiedEmail || normalizeEmail(actor.email ?? '') !== invitation.email) {
+    throw new QueueError(404, 'INVITATION_NOT_FOUND', 'This invitation is not valid.');
+  }
+  return assertPending(invitation);
+}
+
+function assertEmailMatches(actor: Actor, invitation: InvitationRecord) {
+  if (normalizeEmail(actor.email ?? '') !== invitation.email) {
+    throw new QueueError(403, 'INVITATION_EMAIL_MISMATCH', `Sign in as ${invitation.email} to accept this invitation.`);
+  }
+}
+
+async function joinFromInvitation(deps: OrganizationDeps, actor: Actor, invitation: InvitationRecord) {
+  if (await deps.organizations.getActiveMembership(actor.id)) {
+    throw new QueueError(409, 'ALREADY_IN_ORGANIZATION', 'You already belong to an organization.');
+  }
+  const member = await addMembership(deps, invitation.organizationId, actor.id, invitation.role, invitation.invitedBy);
+  await deps.organizations.updateInvitation({ ...invitation, status: 'accepted', acceptedAt: now(), acceptedBy: actor.id });
+  return { organizationId: member.organizationId, role: member.role };
 }
 
 /**
@@ -421,15 +452,44 @@ export async function previewInvitation(deps: OrganizationDeps, actor: Actor | n
 /** Accepts an invitation. The signed-in user's email must match the invited email. */
 export async function acceptInvitation(deps: OrganizationDeps, actor: Actor, token: string) {
   const invitation = await requirePendingInvitation(deps, token);
-  if (normalizeEmail(actor.email ?? '') !== invitation.email) {
-    throw new QueueError(403, 'INVITATION_EMAIL_MISMATCH', `Sign in as ${invitation.email} to accept this invitation.`);
-  }
-  if (await deps.organizations.getActiveMembership(actor.id)) {
-    throw new QueueError(409, 'ALREADY_IN_ORGANIZATION', 'You already belong to an organization.');
-  }
-  const member = await addMembership(deps, invitation.organizationId, actor.id, invitation.role, invitation.invitedBy);
-  await deps.organizations.updateInvitation({ ...invitation, status: 'accepted', acceptedAt: now(), acceptedBy: actor.id });
-  return { organizationId: member.organizationId, role: member.role };
+  assertEmailMatches(actor, invitation);
+  return joinFromInvitation(deps, actor, invitation);
+}
+
+/**
+ * The signed-in user's pending, unexpired invitations (for the Invitations list in Settings).
+ * Empty until their email is verified; the emailed link still works before that.
+ */
+export async function listMyInvitations(deps: OrganizationDeps, actor: Actor) {
+  if (!actor.verifiedEmail || !actor.email) return [];
+  const timestamp = now();
+  const pending = (await deps.organizations.listPendingInvitationsForEmail(normalizeEmail(actor.email)))
+    .filter((invitation) => invitation.expiresAt >= timestamp);
+  const list = await Promise.all(pending.map(async (invitation) => {
+    const organization = await deps.organizations.getOrganization(invitation.organizationId);
+    if (!organization || organization.status !== 'active') return null;
+    const inviter = await deps.users.findById(invitation.invitedBy);
+    return {
+      id: invitation.id,
+      organizationName: organization.name,
+      role: invitation.role,
+      invitedByName: inviter?.name || inviter?.email || '',
+      expiresAt: invitation.expiresAt,
+      createdAt: invitation.createdAt
+    };
+  }));
+  return list.filter((item) => item !== null);
+}
+
+/** Accepts one of the signed-in user's own invitations from their Settings page. */
+export async function acceptMyInvitation(deps: OrganizationDeps, actor: Actor, invitationId: string) {
+  return joinFromInvitation(deps, actor, await requireMyInvitation(deps, actor, invitationId));
+}
+
+/** Declines one of the signed-in user's own invitations. The admin can invite them again later. */
+export async function declineMyInvitation(deps: OrganizationDeps, actor: Actor, invitationId: string): Promise<void> {
+  const invitation = await requireMyInvitation(deps, actor, invitationId);
+  await deps.organizations.updateInvitation({ ...invitation, status: 'declined', declinedAt: now() });
 }
 
 // ---------------------------------------------------------------------------
@@ -484,11 +544,12 @@ export async function prepareAccountDeletion(deps: OrganizationDeps, userId: str
 /**
  * The business behind an organization code (like "YVYS7W") and its public queues that aren't closed.
  * Private queues are only reachable through their own link, so they are never listed.
+ * Businesses that haven't turned on `publicDirectory` answer exactly like an unknown code.
  */
 export async function findBusinessByCode(deps: OrganizationDeps, rawCode: string) {
   const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const organization = code.length >= 4 ? await deps.organizations.findOrganizationByCode(code) : null;
-  if (!organization || organization.status !== 'active') {
+  if (!organization || organization.status !== 'active' || !publicDirectoryOf(organization)) {
     throw new QueueError(404, 'BUSINESS_NOT_FOUND', 'No business uses that code. Check it and try again.');
   }
   const queues = (await deps.queues.listQueuesForOrganization(organization.id))

@@ -3,7 +3,7 @@ import type { QueueDailySummary } from './queue-daily-summaries';
 import { businessDate } from '../service-timing';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { customerAccessOf, type OrganizationRecord, type OrganizationRepository } from './organization-domain';
+import { customerAccessOf, publicDirectoryOf, type OrganizationRecord, type OrganizationRepository } from './organization-domain';
 
 /**
  * Who may join a queue: the organization-wide modes plus `organization_email`, which needs a
@@ -387,8 +387,9 @@ export async function transitionQueue(deps: Deps, actor: Actor, queueId: string,
   const queue = requireQueue(await deps.queues.getQueue(queueId));
   if (status === 'closed') assertQueueAdmin(actor, queue);
   else assertCanHost(actor, queue);
+  // Starting a closed (or closed-for-today) queue again is a reopen, which only admins may do.
+  if (status === 'open' && needsReopen(queue)) return await reopenQueue(deps, actor, queueId);
   if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'A closed queue cannot be changed.');
-  if (status === 'open' && queue.admissionClosedOn === businessDate(Date.now(), queue.timezone)) throw new QueueError(409, 'ADMISSION_CLOSED', 'Admission is closed for today.');
   if (status === queue.status) return queue;
   const timestamp = now();
   const next = { ...queue, status, updatedAt: timestamp };
@@ -399,6 +400,28 @@ export async function transitionQueue(deps: Deps, actor: Actor, queueId: string,
       }
     }
   }
+  await deps.queues.updateQueue(next);
+  return next;
+}
+
+/** Closed for good, or admission closed for today: only an admin can open it again. */
+function needsReopen(queue: QueueRecord): boolean {
+  return queue.status === 'closed' || queue.admissionClosedOn === businessDate(Date.now(), queue.timezone);
+}
+
+/**
+ * Admin: open a closed (or closed-for-today) queue again, e.g. after closing it by accident.
+ * Tickets the close ended stay closed; new customers can join and ticket numbers continue today's sequence.
+ */
+export async function reopenQueue(deps: Deps, actor: Actor, queueId: string): Promise<QueueRecord> {
+  const queue = requireQueue(await deps.queues.getQueue(queueId));
+  assertCanHost(actor, queue);
+  if (!isOrganizationAdmin(actor, queue.organizationId)) {
+    throw new QueueError(403, 'REOPEN_ADMIN_ONLY', 'Only an organization admin can reopen a closed queue. Ask an admin to reopen it.');
+  }
+  if (!needsReopen(queue)) throw new QueueError(409, 'QUEUE_NOT_CLOSED', 'This queue is not closed.');
+  const { admissionClosedOn: _cleared, ...rest } = queue;
+  const next: QueueRecord = { ...rest, status: 'open', updatedAt: now() };
   await deps.queues.updateQueue(next);
   return next;
 }
@@ -436,12 +459,26 @@ async function serviceEstimate(deps: Deps, queue: QueueRecord): Promise<number> 
   return await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
 }
 
-/** Admins see every queue in their organization; hosts see assigned queues; customers see public open/paused queues. */
+/**
+ * Public queues that aren't closed, from active organizations that chose to be found by their code
+ * (`publicDirectory`). Queues of other organizations are only reachable through their own link.
+ */
+async function listDiscoverableQueues(deps: Deps): Promise<QueueRecord[]> {
+  const queues = (await deps.queues.listPublicQueues()).filter((queue) => queue.status !== 'closed');
+  const organizationIds = [...new Set(queues.map((queue) => queue.organizationId))];
+  const listed = new Set<string>();
+  for (const organization of await Promise.all(organizationIds.map((id) => deps.organizations.getOrganization(id)))) {
+    if (organization?.status === 'active' && publicDirectoryOf(organization)) listed.add(organization.id);
+  }
+  return queues.filter((queue) => listed.has(queue.organizationId));
+}
+
+/** Admins see every queue in their organization; hosts see assigned queues; customers see public open/paused queues of discoverable businesses. */
 export async function listQueues(deps: Deps, actor: Actor) {
   let queues: QueueRecord[];
   if (actor.role === 'admin' && actor.organizationId) queues = await deps.queues.listQueuesForOrganization(actor.organizationId);
   else if (actor.role === 'host' && actor.organizationId) queues = await deps.queues.listQueuesForHost(actor.organizationId, actor.id);
-  else queues = (await deps.queues.listPublicQueues()).filter((queue) => queue.status !== 'closed');
+  else queues = await listDiscoverableQueues(deps);
   const counts = await deps.queues.countActiveEntries(queues.map((queue) => queue.id));
   const staff = actor.role !== 'customer';
   return Promise.all(queues.map(async (queue) => ({

@@ -216,12 +216,12 @@ export function invitationEmail({ to, organizationName, inviterName, role, url }
 	return {
 		to,
 		subject: `${who} invited you to ${organizationName} on LineFlow`,
-		text: `Hi,\n\n${who} invited you to join ${organizationName} on LineFlow as ${roleLabel}.\n\nAccept the invitation (you can create your account there):\n${url}\n\nUse this email address (${to}) when you sign up or log in. The link expires in 7 days. If you weren't expecting this, you can ignore this email.`,
+		text: `Hi,\n\n${who} invited you to join ${organizationName} on LineFlow as ${roleLabel}.\n\nAccept the invitation (new to LineFlow? you can create your account there):\n${url}\n\nAlready have an account? You can also accept it from Settings after you log in.\n\nUse this email address (${to}) when you sign up or log in. The link expires in 7 days. If you weren't expecting this, you can ignore this email.`,
 		html: `<div style="font-family:system-ui,sans-serif;color:#243e32;max-width:480px">
 <p>Hi,</p>
 <p><strong>${escapeHtml(who)}</strong> invited you to join <strong>${escapeHtml(organizationName)}</strong> on LineFlow as ${roleLabel}.</p>
 <p><a href="${escapeHtml(url)}" style="display:inline-block;background:#244e3b;color:#fff;padding:12px 18px;border-radius:6px;text-decoration:none">Accept invitation</a></p>
-<p style="color:#54645a;font-size:14px">You can create your account from that link. Use this email address (${escapeHtml(to)}) when you sign up or log in. The link expires in 7 days. If you weren't expecting this, you can ignore this email.</p>
+<p style="color:#54645a;font-size:14px">You can create your account from that link. Already have one? You'll also find this invitation in Settings after you log in. Use this email address (${escapeHtml(to)}) when you sign up or log in. The link expires in 7 days. If you weren't expecting this, you can ignore this email.</p>
 </div>`
 	};
 }

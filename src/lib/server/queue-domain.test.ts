@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addMember, createOrganization, removeMember } from './organization-domain';
+import { createOrganization, removeMember, updateOrganization } from './organization-domain';
+import { inviteAndAccept } from './testing/invite-and-accept';
 import {
   advanceNext, assignHosts, completeEntry, createQueue, deleteQueue, getQueueDetail, joinQueue, leaveQueue,
-  listQueues, removeEntry, transitionQueue, updateQueue, startService, getDailySummaries, closeAdmission
+  listQueues, removeEntry, transitionQueue, updateQueue, startService, getDailySummaries, closeAdmission, reopenQueue
 } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
 
@@ -18,8 +19,8 @@ async function setup() {
   world = createMemoryDeps();
   for (const id of ['ana', 'hal', 'hil', 'cam', 'cy', 'zed']) world.addUser(id);
   await createOrganization(world.deps, await actor('ana'), { name: 'Student Services' });
-  await addMember(world.deps, await actor('ana'), { email: 'hal@example.com', role: 'host' });
-  await addMember(world.deps, await actor('ana'), { email: 'hil@example.com', role: 'host' });
+  await inviteAndAccept(world.deps, await actor('ana'), { email: 'hal@example.com', role: 'host' });
+  await inviteAndAccept(world.deps, await actor('ana'), { email: 'hil@example.com', role: 'host' });
   const queue = await createQueue(world.deps, await actor('ana'), { name: 'Advising', capacity: 3, hostIds: ['hal'] });
   return queue;
 }
@@ -73,7 +74,8 @@ describe('queue management permissions', () => {
   it('only lets admins close a queue permanently', async () => {
     await expectError(transitionQueue(world.deps, await actor('hal'), queueId, 'closed'), 403, 'FORBIDDEN');
     await transitionQueue(world.deps, await actor('ana'), queueId, 'closed');
-    await expectError(transitionQueue(world.deps, await actor('ana'), queueId, 'open'), 409, 'QUEUE_CLOSED');
+    await expectError(transitionQueue(world.deps, await actor('hal'), queueId, 'paused'), 409, 'QUEUE_CLOSED');
+    await expectError(transitionQueue(world.deps, await actor('hal'), queueId, 'open'), 403, 'REOPEN_ADMIN_ONLY');
   });
 
   it('lets hosts edit capacity, slots and service time but not name or visibility', async () => {
@@ -84,6 +86,7 @@ describe('queue management permissions', () => {
   });
 
   it('lists queues by role', async () => {
+    await updateOrganization(world.deps, await actor('ana'), { publicDirectory: true });
     await createQueue(world.deps, await actor('ana'), { name: 'Tutoring', capacity: 5 });
     expect((await listQueues(world.deps, await actor('ana'))).map((q) => q.name)).toEqual(['Advising', 'Tutoring']);
     expect((await listQueues(world.deps, await actor('hal'))).map((q) => q.name)).toEqual(['Advising']);
@@ -187,6 +190,65 @@ describe('turns', () => {
   });
 });
 
+describe('admin reopen on the same day', () => {
+  it('lets an admin reopen a permanently closed queue, then pause and start it like any open queue', async () => {
+    const q = await setup();
+    await transitionQueue(world.deps, await actor('ana'), q.id, 'closed');
+    const reopened = await reopenQueue(world.deps, await actor('ana'), q.id);
+    expect(reopened.status).toBe('open');
+    expect((await world.deps.queues.getQueue(q.id))?.status).toBe('open');
+    expect((await transitionQueue(world.deps, await actor('hal'), q.id, 'paused')).status).toBe('paused');
+    expect((await transitionQueue(world.deps, await actor('hal'), q.id, 'open')).status).toBe('open');
+  });
+
+  it('lets an admin reopen a queue whose admission was closed for today', async () => {
+    const q = await setup();
+    await transitionQueue(world.deps, await actor('hal'), q.id, 'open');
+    await closeAdmission(world.deps, await actor('hal'), q.id);
+    const reopened = await reopenQueue(world.deps, await actor('ana'), q.id);
+    expect(reopened).toMatchObject({ status: 'open' });
+    expect(reopened.admissionClosedOn).toBeUndefined();
+    expect((await world.deps.queues.getQueue(q.id))?.admissionClosedOn).toBeUndefined();
+    // Start (/open) by an admin on a closed-for-today queue is the same reopen.
+    await closeAdmission(world.deps, await actor('hal'), q.id);
+    expect((await transitionQueue(world.deps, await actor('ana'), q.id, 'open')).status).toBe('open');
+  });
+
+  it('gives hosts a clear 403 when they try to reopen', async () => {
+    const q = await setup();
+    await transitionQueue(world.deps, await actor('ana'), q.id, 'closed');
+    await expectError(reopenQueue(world.deps, await actor('hal'), q.id), 403, 'REOPEN_ADMIN_ONLY');
+    await expectError(transitionQueue(world.deps, await actor('hal'), q.id, 'open'), 403, 'REOPEN_ADMIN_ONLY');
+    await expectError(reopenQueue(world.deps, await actor('hil'), q.id), 403, 'FORBIDDEN');
+    await expectError(reopenQueue(world.deps, await actor('cam'), q.id), 403, 'FORBIDDEN');
+    expect((await world.deps.queues.getQueue(q.id))?.status).toBe('closed');
+  });
+
+  it('refuses to reopen a queue that is not closed', async () => {
+    const q = await setup();
+    await expectError(reopenQueue(world.deps, await actor('ana'), q.id), 409, 'QUEUE_NOT_CLOSED');
+  });
+
+  it('keeps tickets ended by the close closed and lets new customers join after reopening', async () => {
+    const q = await setup();
+    await transitionQueue(world.deps, await actor('hal'), q.id, 'open');
+    const { entry: first } = await joinQueue(world.deps, await actor('cam'), q.id);
+    await transitionQueue(world.deps, await actor('ana'), q.id, 'closed');
+    await reopenQueue(world.deps, await actor('ana'), q.id);
+    expect(world.entries.get(first.id)).toMatchObject({ status: 'closed', closedReason: 'queue_closed' });
+
+    const { entry: second, position } = await joinQueue(world.deps, await actor('cy'), q.id);
+    expect(position).toBe(1);
+    // Ticket numbers continue today's sequence instead of restarting.
+    expect(Number(second.ticketCode.split('-')[1])).toBe(Number(first.ticketCode.split('-')[1]) + 1);
+    // The customer whose ticket was closed can join again with a new ticket.
+    const { entry: again } = await joinQueue(world.deps, await actor('cam'), q.id);
+    expect(again.id).not.toBe(first.id);
+    const detail = await getQueueDetail(world.deps, await actor('hal'), q.id);
+    expect(detail.waiting?.map((e) => e.id)).toEqual([second.id, again.id]);
+  });
+});
+
 describe('per-queue access and deletion', () => {
   let queueId: string;
   beforeEach(async () => {
@@ -247,7 +309,7 @@ describe('daily admission close', () => {
     await closeAdmission(world.deps, await actor('hal'), q.id);
     expect((await world.deps.queues.getEntry(entry.id))?.status).toBe('waiting');
     await expectError(joinQueue(world.deps, await actor('cy'), q.id), 409, 'ADMISSION_CLOSED');
-    await expectError(transitionQueue(world.deps, await actor('hal'), q.id, 'open'), 409, 'ADMISSION_CLOSED');
+    await expectError(transitionQueue(world.deps, await actor('hal'), q.id, 'open'), 403, 'REOPEN_ADMIN_ONLY');
     await advanceNext(world.deps, await actor('hal'), q.id);
     await startService(world.deps, await actor('hal'), entry.id);
     expect((await completeEntry(world.deps, await actor('hal'), entry.id)).status).toBe('completed');

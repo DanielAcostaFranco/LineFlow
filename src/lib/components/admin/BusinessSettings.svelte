@@ -9,7 +9,7 @@
 
   /** The business's name, logo and brand color, as customers see them. Admins only. */
   let { business, canWrite }: {
-    business: { name: string; publicCode: string; logo: string | null; brandColor: string | null };
+    business: { name: string; publicCode: string; publicDirectory: boolean; logo: string | null; brandColor: string | null };
     canWrite: boolean;
   } = $props();
 
@@ -55,6 +55,21 @@
     businessNameStatus = 'Name saved.';
   }
 
+  // ---- Find by organization code ----
+  let savingDirectory = $state(false);
+  let directoryMessage = $state('');
+  let directoryStatus = $state('');
+
+  async function saveDirectory(publicDirectory: boolean) {
+    savingDirectory = true;
+    directoryMessage = '';
+    directoryStatus = '';
+    const problem = await patch({ publicDirectory }, 'We couldn’t save this setting.');
+    savingDirectory = false;
+    if (problem) { directoryMessage = problem; return; }
+    directoryStatus = publicDirectory ? 'Customers can now find you with your code.' : 'Your code no longer finds your business.';
+  }
+
   // ---- Brand color (customer join and ticket pages, and the staff screens) ----
   // svelte-ignore state_referenced_locally
   let brandColor = $state(business.brandColor ?? DEFAULT_BRAND_COLOR);
@@ -82,6 +97,24 @@
     <h1 id="settings-heading" class="mt-1 text-3xl font-medium tracking-tight">Settings</h1>
     <p class="mt-1 text-sm text-muted">How your business looks to customers. Organization code <strong class="text-ink tracking-wider">{business.publicCode}</strong></p>
   </div>
+
+  <section class={section} aria-labelledby="directory-heading">
+    <h2 id="directory-heading" class="text-lg font-medium">Find by organization code</h2>
+    <label class="mt-4 flex min-h-11 cursor-pointer items-start gap-3">
+      <input type="checkbox" class="mt-1 size-5 accent-[var(--color-action)]" checked={business.publicDirectory}
+        disabled={!canWrite || savingDirectory} aria-describedby="directory-help"
+        onchange={(event) => saveDirectory(event.currentTarget.checked)} />
+      <span>
+        <span class="font-medium">Let customers find our queues with the business code</span>
+        <span id="directory-help" class="mt-1 block text-sm text-muted">
+          Anyone who enters <strong class="text-ink tracking-wider">{business.publicCode}</strong> at /join sees your business and its public queues.
+          Good for a barber shop or a front desk. Keep it off for a private company: people still join through each queue’s own link or QR.
+        </span>
+      </span>
+    </label>
+    <div class="mt-3"><FormAlert message={directoryMessage} /></div>
+    {#if directoryStatus}<p role="status" class="mt-2 text-sm text-action">{directoryStatus}</p>{/if}
+  </section>
 
   <section class={section} aria-labelledby="logo-heading">
     <h2 id="logo-heading" class="text-lg font-medium">Logo</h2>

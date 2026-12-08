@@ -79,11 +79,10 @@
     return '';
   }
 
-  // ---- Add someone (existing account) or invite them ----
+  // ---- Invite someone (with or without an account: nobody joins until they accept) ----
   let email = $state('');
   let role = $state<MemberRole>('host');
   let emailError = $state('');
-  let offerInvite = $state(false);
   let inviteLink = $state('');
   let invitedEmail = $state('');
   let inviteEmailSent = $state(false);
@@ -91,7 +90,7 @@
   let showAdd = $state(false);
 
   async function openAdd() {
-    showAdd = true; emailError = ''; offerInvite = false; inviteLink = '';
+    showAdd = true; emailError = ''; inviteLink = '';
     await tick();
     document.getElementById('team-email')?.focus();
   }
@@ -102,21 +101,9 @@
     return !emailError;
   }
 
-  async function add(event: SubmitEvent) {
+  function submitInvite(event: SubmitEvent) {
     event.preventDefault();
-    offerInvite = false; inviteLink = '';
-    if (!validEmail() || busy) return;
-    busy = true; status = ''; error = '';
-    try {
-      const { member } = await adminRequest<{ member: AdminMember }>('POST', '/api/organization/members', { email: email.trim(), role });
-      await invalidateAll();
-      status = `${member.name || member.email} joined as ${role === 'admin' ? 'an admin' : 'a host'}.`;
-      email = '';
-      showAdd = false;
-    } catch (e) {
-      if (e instanceof AdminApiError && e.code === 'USER_NOT_FOUND') offerInvite = true;
-      else error = e instanceof AdminApiError ? e.message : 'Something went wrong. Try again.';
-    } finally { busy = false; }
+    invite();
   }
 
   /** Emails the invitation; the link is also shown so it can be shared another way. */
@@ -131,9 +118,9 @@
     }, '');
     if (!ok) return;
     status = sent
-      ? `Invitation sent to ${to}. Ask them to check their spam folder if they don't see it.`
-      : `Invitation created for ${to}, but we couldn't email it. Copy the link below and send it to them.`;
-    showAdd = true; inviteLink = link; invitedEmail = to; inviteEmailSent = sent; offerInvite = false; email = ''; copied = false;
+      ? `Invitation sent to ${to}. They’ll join as ${inviteRole === 'admin' ? 'an admin' : 'a host'} once they accept. Ask them to check their spam folder if they don't see it.`
+      : `Invitation created for ${to}, but we couldn't email it. Copy the link below and send it to them. They’ll join once they accept.`;
+    showAdd = true; inviteLink = link; invitedEmail = to; inviteEmailSent = sent; email = ''; copied = false;
   }
 
   async function copyLink() {
@@ -210,12 +197,12 @@
     {#if !showAdd}
       <button type="button" onclick={openAdd} disabled={!canWrite}
         class="flex min-h-14 w-full items-center justify-center gap-2 rounded-control border border-dashed border-muted bg-white px-4 font-medium transition-colors hover:bg-sage disabled:opacity-50">
-        <span aria-hidden="true" class="text-xl leading-none">+</span> Add someone
+        <span aria-hidden="true" class="text-xl leading-none">+</span> Invite someone
       </button>
     {:else}
-    <form novalidate onsubmit={add} class="rounded-control border border-line bg-white p-5" aria-labelledby="add-heading">
-      <h2 id="add-heading" class="font-medium">Add someone</h2>
-      <p class="mt-1 text-sm text-muted">Add a person who already has a LineFlow account. If they don’t have one yet, we’ll email them an invitation.</p>
+    <form novalidate onsubmit={submitInvite} class="rounded-control border border-line bg-white p-5" aria-labelledby="add-heading">
+      <h2 id="add-heading" class="font-medium">Invite someone</h2>
+      <p class="mt-1 text-sm text-muted">We’ll email them an invitation. They join your team only after they accept it, from the email link or, if they already have a LineFlow account, from their Settings.</p>
       <div class="mt-4 grid gap-4 sm:grid-cols-[1fr_8rem]">
         <div><TextField id="team-email" label="Email address" type="email" autocomplete="off" bind:value={email} error={emailError} /></div>
         <label class="text-sm font-medium">Role
@@ -225,15 +212,9 @@
         </label>
       </div>
       <div class="mt-4 flex flex-wrap gap-2">
-        <Button type="submit" loading={busy && !offerInvite} loadingLabel="Adding…" disabled={!canWrite}>Add to team</Button>
-        <Button variant="secondary" onclick={() => { showAdd = false; offerInvite = false; inviteLink = ''; email = ''; emailError = ''; }}>{inviteLink ? 'Done' : 'Cancel'}</Button>
+        <Button type="submit" loading={busy} loadingLabel="Sending…" disabled={!canWrite}>Send invitation</Button>
+        <Button variant="secondary" onclick={() => { showAdd = false; inviteLink = ''; email = ''; emailError = ''; }}>{inviteLink ? 'Done' : 'Cancel'}</Button>
       </div>
-      {#if offerInvite}
-        <div role="alert" class="mt-4 rounded-control border border-line bg-sage p-3 text-sm">
-          No LineFlow account uses {email.trim()} yet. Send them an invitation by email: they’ll get a link to create their account and join your team.
-          <div class="mt-2"><Button onclick={() => invite()} loading={busy} loadingLabel="Sending…">Send invitation</Button></div>
-        </div>
-      {/if}
       {#if inviteLink}
         <div class="mt-4 rounded-control border border-line bg-canvas p-3 text-sm">
           <p class="font-medium">{inviteEmailSent ? `Invitation emailed to ${invitedEmail}.` : `We couldn’t email ${invitedEmail}.`}</p>
