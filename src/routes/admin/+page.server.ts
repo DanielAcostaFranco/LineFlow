@@ -23,7 +23,7 @@ export const load: PageServerLoad = async (event) => {
 		...overview,
 		ratings,
 		metrics,
-		queues: (queues as (QueueRecord & { waitingCount: number; calledCount: number })[]).map((queue) => ({
+		queues: (queues as (QueueRecord & { estimatedServiceMinutes: number; waitingCount: number; calledCount: number })[]).map((queue) => ({
 			...queue,
 			customerAccess: queue.customerAccess ?? fallback,
 			allowedEmailDomains: queue.allowedEmailDomains ?? []

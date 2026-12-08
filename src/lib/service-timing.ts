@@ -40,6 +40,11 @@ export function freezeCutoff(now: number, timeZone: string, closingTime: string,
   return { date: businessDate(now, timeZone), closesAt, cutoffAt: closesAt - averageMinutes * 60000, averageMinutes };
 }
 
+/** Minutes for display, in whole minutes. Anything above zero shows at least 1 (0.4 → 1, 5.6 → 6). */
+export function roundMinutes(minutes: number) {
+  return minutes > 0 ? Math.max(1, Math.round(minutes)) : 0;
+}
+
 export function elapsedLabel(startedAt: number, now: number) {
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;

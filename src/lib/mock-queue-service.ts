@@ -17,7 +17,7 @@ const cutoffs: Record<string, number | undefined> = {};
 
 export const normalizeCode = (code: string) => code.trim().toUpperCase();
 export const isFull = (q: Queue) => q.waitingCount >= q.capacity;
-export const estimateMinutes = (q: Queue) => q.waitingCount * q.avgServiceMinutes;
+export const estimateMinutes = (q: Queue) => Math.round(q.waitingCount * q.avgServiceMinutes);
 
 /** Returns null when no queue has this code. Code ERROR simulates a network failure. */
 export async function findQueue(code: string): Promise<Queue | null> {

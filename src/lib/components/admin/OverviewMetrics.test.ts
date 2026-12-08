@@ -12,7 +12,7 @@ describe('admin overview metrics', () => {
         serviceSummaryComplete: true, averageServiceMinutes: 6.25, timedServiceCount: 4
       },
       queues: [{ id: 'q', name: 'Advising', status: 'open', visibility: 'public', capacity: 10,
-        averageServiceMinutes: 5, serviceSlots: 1, hostIds: [], waitingCount: 8, calledCount: 1,
+        averageServiceMinutes: 5, estimatedServiceMinutes: 5, timezone: 'America/Boise', serviceSlots: 1, hostIds: [], waitingCount: 8, calledCount: 1,
         customerAccess: 'guest', allowedEmailDomains: [] }]
     } });
     expect(result.body).toContain('Completed today');

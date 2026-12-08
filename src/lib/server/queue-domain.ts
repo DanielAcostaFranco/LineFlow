@@ -428,6 +428,11 @@ export async function updateQueue(deps: Deps, actor: Actor, queueId: string, raw
   return next;
 }
 
+/** Minutes per customer learned from daily summaries when the store has them, else the configured value. */
+async function serviceEstimate(deps: Deps, queue: QueueRecord): Promise<number> {
+  return await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
+}
+
 /** Admins see every queue in their organization; hosts see assigned queues; customers see public open/paused queues. */
 export async function listQueues(deps: Deps, actor: Actor) {
   let queues: QueueRecord[];
@@ -438,7 +443,7 @@ export async function listQueues(deps: Deps, actor: Actor) {
   const staff = actor.role !== 'customer';
   return Promise.all(queues.map(async (queue) => ({
     ...(staff ? queue : publicQueue(queue)),
-    averageServiceMinutes: await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes,
+    estimatedServiceMinutes: await serviceEstimate(deps, queue),
     waitingCount: counts[queue.id]?.waiting ?? 0,
     calledCount: counts[queue.id]?.called ?? 0
   })));
@@ -450,21 +455,21 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
   const entries = await deps.queues.listEntries(queueId);
   const waiting = entries.filter((entry) => entry.status === 'waiting').sort((a, b) => a.joinedAt.localeCompare(b.joinedAt));
   const called = entries.filter((entry) => entry.status === 'called').sort((a, b) => (a.calledAt ?? '').localeCompare(b.calledAt ?? ''));
+  const estimatedServiceMinutes = await serviceEstimate(deps, queue);
   if (canHostQueue(actor, queue)) {
-    queue.averageServiceMinutes = await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
     return {
-      queue,
+      // averageServiceMinutes stays the configured value (what Settings edits); the estimate is separate.
+      queue: { ...queue, estimatedServiceMinutes },
       called,
       waiting: waiting.map((entry, index) => ({ ...entry, position: index + 1 })),
       canAdminister: isOrganizationAdmin(actor, queue.organizationId),
-      timing: serviceTiming(entries, queue.averageServiceMinutes),
+      timing: serviceTiming(entries, estimatedServiceMinutes),
       ratings: ratingSummary(entries),
       serverTime: now()
     };
   }
   // Private queues aren't listed anywhere, but their link works: having the link is the access.
   const mine = entries.find((entry) => entry.customerId === actor.id && isActiveEntry(entry));
-  queue.averageServiceMinutes = await deps.queues.getServiceEstimate?.(queue.id) ?? queue.averageServiceMinutes;
   const organization = await deps.organizations.getOrganization(queue.organizationId);
   return {
     queue: { ...publicQueue(queue), customerAccess: queueAccess(queue, organization), allowedEmailDomains: queue.allowedEmailDomains ?? [] },
@@ -472,7 +477,7 @@ export async function getQueueDetail(deps: Deps, actor: Actor, queueId: string) 
     waitingCount: waiting.length,
     calledCount: called.length,
     /** Minutes per customer: the daily-summary estimate when the store has one, else measured from recent services. */
-    minutesPerCustomer: deps.queues.getServiceEstimate ? queue.averageServiceMinutes : serviceTiming(entries, queue.averageServiceMinutes).averageMinutes,
+    minutesPerCustomer: deps.queues.getServiceEstimate ? estimatedServiceMinutes : serviceTiming(entries, queue.averageServiceMinutes).averageMinutes,
     myEntry: mine ? publicEntry(mine, entries) : null,
     serverTime: now()
   };

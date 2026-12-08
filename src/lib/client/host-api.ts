@@ -13,7 +13,11 @@ export interface HostEntry {
 export interface HostQueueDetail {
   queue: {
     id: string; name: string; status: 'open' | 'paused' | 'closed'; capacity: number; serviceSlots: number;
-    averageServiceMinutes: number; visibility: 'public' | 'private'; timezone: string; admissionClosedOn?: string;
+    /** Configured fallback (what Settings edits). */
+    averageServiceMinutes: number;
+    /** What the line is running at now: learned from recent services, else the configured value. */
+    estimatedServiceMinutes: number;
+    visibility: 'public' | 'private'; timezone: string; admissionClosedOn?: string;
   };
   called: HostEntry[];
   waiting: HostEntry[];

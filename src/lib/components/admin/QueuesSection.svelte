@@ -8,6 +8,7 @@
   import FormAlert from '#lib/components/FormAlert.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import TextField from '#lib/components/TextField.svelte';
+  import { businessDate, roundMinutes } from '#lib/service-timing.ts';
   import {
     AdminApiError, adminRequest, customerAccessOptions, domainsError, parseDomains, type AdminMember, type AdminQueue, type CustomerAccess
   } from '#lib/client/admin-api.ts';
@@ -19,6 +20,8 @@
   const accessLabel = (queue: AdminQueue) => queue.customerAccess === 'organization_email'
     ? `Only ${queue.allowedEmailDomains.map((d) => '@' + d).join(', ')} emails` : accessLabels[queue.customerAccess];
   const selectClass = 'mt-2 block min-h-11 w-full rounded-control border border-muted bg-white px-3';
+  /** Admission closed for today can't be undone until tomorrow, so the queue can't be started. */
+  const closedForToday = (queue: AdminQueue) => queue.status !== 'open' && queue.admissionClosedOn === businessDate(Date.now(), queue.timezone);
   const nameOf = (id: string) => { const m = members.find((x) => x.userId === id); return m ? m.name || m.email : 'Former member'; };
 
   let status = $state('');
@@ -148,11 +151,11 @@
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0">
                   <p class="font-medium">{queue.name}</p>
-                  <p class="text-sm text-muted">{queue.visibility === 'private' ? 'Private link only' : 'Public'} · {accessLabel(queue)} · ~{queue.averageServiceMinutes} min each</p>
+                  <p class="text-sm text-muted">{queue.visibility === 'private' ? 'Private link only' : 'Public'} · {accessLabel(queue)} · ~{roundMinutes(queue.estimatedServiceMinutes)} min each</p>
                 </div>
                 <div class="flex items-center gap-3">
                   <span class="text-sm tabular-nums"><strong>{queue.waitingCount}</strong> waiting · {queue.calledCount} called · {queue.waitingCount + queue.calledCount} / {queue.capacity} capacity</span>
-                  <StatusBadge label={statusLabels[queue.status]} />
+                  <StatusBadge label={closedForToday(queue) ? 'Closed for today' : statusLabels[queue.status]} />
                 </div>
               </div>
               <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-sage" role="progressbar"
@@ -187,8 +190,10 @@
                   <!-- Actions always sit bottom-right of the card, whatever the width. -->
                   <div class="mt-1 flex flex-wrap justify-end gap-x-4">
                   {#if queue.status !== 'closed'}
+                    {#if !closedForToday(queue)}
                       <button type="button" disabled={!canWrite || switchingId !== null} onclick={() => setOpen(queue, queue.status !== 'open')}
                         class="min-h-11 underline underline-offset-4 disabled:opacity-50">{queue.status === 'open' ? 'Pause' : 'Start'}<span class="sr-only"> {queue.name}</span></button>
+                    {/if}
                       <button type="button" disabled={!canWrite} onclick={() => startSettings(queue)}
                         class="min-h-11 underline underline-offset-4 disabled:opacity-50">Edit<span class="sr-only"> {queue.name}</span></button>
                       <a href={resolve('/host/queues/[id]', { id: queue.id })} class="inline-flex min-h-11 items-center underline underline-offset-4">See queue<span class="sr-only"> {queue.name}</span></a>
