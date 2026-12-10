@@ -18,7 +18,7 @@
 
 ### Hosts (staff)
 - See only the queues they're assigned to.
-- **Start, pause** and **close admission** for the day.
+- **Start** and **pause** the line (paused: nobody new can join, people in line keep their place).
 - **Call next** (FIFO), **start serving**, **complete**, or remove someone as a **no-show / skipped**.
 - Several staff can serve at once ("Staff serving"). The estimated service time comes from real service times (the previous day, or today's after 3 services).
 - A chime plays when someone new joins.
@@ -99,7 +99,6 @@ All responses are JSON. Errors look like `{ "error": { "code": "QUEUE_FULL", "me
 | `PATCH` | `/api/queues/:id` | host, admin | Update settings (admins also: name, visibility, who can join) |
 | `DELETE` | `/api/queues/:id` | admin | Delete the queue and its history |
 | `POST` | `/api/queues/:id/open` · `/pause` | host | Start or pause the line |
-| `POST` | `/api/queues/:id/close-admission` | host | Stop new joins for the rest of the day |
 | `POST` | `/api/queues/:id/close` | admin | Close the queue for good |
 | `PUT` | `/api/queues/:id/hosts` | admin | Assign hosts |
 | `GET` | `/api/queues/:id/daily-summaries` | host | Daily service summaries |
