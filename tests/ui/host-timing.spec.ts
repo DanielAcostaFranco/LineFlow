@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('timer survives refresh; completion updates samples; close preserves service', async ({ page }) => {
+test('timer survives refresh; completion updates samples; pause preserves service', async ({ page }) => {
   const morning = Date.parse('2026-12-02T17:00:00Z');
   await page.clock.setFixedTime(morning);
   await page.goto('/demo/host/queues/CAMPUS');
@@ -22,9 +22,10 @@ test('timer survives refresh; completion updates samples; close preserves servic
   await expect(page.getByRole('timer')).toHaveText('7:00');
   await page.getByRole('button', {name:'Complete', exact:true}).click();
   await expect(page.getByText('1 completed services', {exact:false})).toBeVisible();
-  await page.getByRole('button', {name:'Close', exact:true}).click();
-  await page.getByRole('dialog').getByRole('button', {name:'Close queue', exact:true}).click();
-  await expect(page.getByRole('button', {name:'Start', exact:true})).toBeDisabled();
+  await expect(page.getByRole('button', {name:'Close', exact:true})).toHaveCount(0);
+  await page.getByRole('button', {name:'Pause', exact:true}).click();
+  await expect(page.getByText('New joins are paused. Resume with Start.', {exact:true})).toBeVisible();
+  await expect(page.getByRole('button', {name:'Start', exact:true})).toBeEnabled();
   await expect(page.getByRole('heading', {name:'Waiting (3 / 25)', exact:true})).toBeVisible();
   await page.getByRole('button', {name:'Call next', exact:true}).click();
   await page.getByRole('button', {name:'Start serving', exact:true}).click();

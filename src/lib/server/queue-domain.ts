@@ -779,12 +779,3 @@ export async function getDailySummaries(deps: Deps, actor: Actor, queueId: strin
   return await deps.queues.getDailySummaries?.(queueId) ?? [];
 }
 
-/** Ends today's admission while keeping all existing tickets available for service. */
-export async function closeAdmission(deps: Deps, actor: Actor, queueId: string): Promise<QueueRecord> {
-  const queue = requireQueue(await deps.queues.getQueue(queueId));
-  assertCanHost(actor, queue);
-  if (queue.status === 'closed') throw new QueueError(409, 'QUEUE_CLOSED', 'This queue is permanently closed.');
-  const updated = { ...queue, status: 'paused' as const, admissionClosedOn: businessDate(Date.now(), queue.timezone), updatedAt: now() };
-  await deps.queues.updateQueue(updated);
-  return updated;
-}

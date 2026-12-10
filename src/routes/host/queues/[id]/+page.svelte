@@ -23,7 +23,6 @@
   // svelte-ignore state_referenced_locally
   let summaries = $state<QueueDailySummary[]>(data.summaries);
   let stale = $state(false);
-  let admissionDialog = $state<ConfirmDialog>();
   let today = $derived(businessDate(now, detail.queue.timezone));
   let summary = $derived(summaries.find((item) => item.businessDate === today));
   let admissionEnded = $derived(detail.queue.admissionClosedOn === today);
@@ -192,8 +191,6 @@
       {/if}
       <Button variant="secondary" disabled={busy || !online || stale || queue.status !== 'open'}
         onclick={() => act(post(`/api/queues/${queue.id}/pause`), 'Queue paused. No new customers can join.')}>Pause</Button>
-      <Button variant="secondary" disabled={busy || !online || stale || admissionEnded}
-        onclick={() => admissionDialog?.open()}>Close admission</Button>
       {#if detail.canAdminister}
         <Button variant="secondary" disabled={busy || !online || stale} onclick={() => closeDialog?.open()}>Close</Button>
       {/if}
@@ -362,7 +359,7 @@
 </dialog>
 
 <ConfirmDialog bind:this={closeDialog} title="Close this queue for good?"
-  message="Everyone still in line loses their ticket. An admin can reopen the queue later, but those tickets stay closed. To stop new joins for today, use Close admission instead."
+  message="Everyone still in line loses their ticket. An admin can reopen the queue later, but those tickets stay closed. To stop new joins for a while, use Pause instead."
   confirmLabel="Close queue" onconfirm={() => act(post(`/api/queues/${queue.id}/close`), 'Queue closed.')} />
 
 <ConfirmDialog bind:this={reopenDialog} title="Reopen this queue?"
@@ -371,6 +368,3 @@
     : 'Admission opens again for today and new customers can join. Everyone already in line keeps their place.'}
   confirmLabel="Reopen queue" onconfirm={() => act(post(`/api/queues/${queue.id}/reopen`), 'Queue reopened. Customers can join.')} />
 
-<ConfirmDialog bind:this={admissionDialog} title="Close admission for today?"
-  message="New customers cannot join until tomorrow (only an admin can reopen it today). You can keep serving everyone already in line."
-  confirmLabel="Close admission" onconfirm={() => act(post(`/api/queues/${queue.id}/close-admission`), 'Admission closed. Existing tickets are kept.')} />
