@@ -3,9 +3,16 @@ import { createOrganization, removeMember, updateOrganization } from './organiza
 import { inviteAndAccept } from './testing/invite-and-accept';
 import {
   advanceNext, assignHosts, completeEntry, createQueue, deleteQueue, getQueueDetail, joinQueue, leaveQueue,
-  listQueues, removeEntry, transitionQueue, updateQueue, startService, getDailySummaries, closeAdmission, reopenQueue
+  listQueues, removeEntry, transitionQueue, updateQueue, startService, getDailySummaries, reopenQueue
 } from './queue-domain';
 import { createMemoryDeps } from './testing/memory-stores';
+import { businessDate } from '../service-timing';
+
+/** A queue paused with today's admission closed, as the removed "Close admission" left it. */
+async function closeForToday(queueId: string) {
+  const queue = (await world.deps.queues.getQueue(queueId))!;
+  await world.deps.queues.updateQueue({ ...queue, status: 'paused', admissionClosedOn: businessDate(Date.now(), queue.timezone) });
+}
 
 async function expectError(promise: Promise<unknown>, status: number, code: string) {
   await expect(promise).rejects.toMatchObject({ status, code });
@@ -204,13 +211,13 @@ describe('admin reopen on the same day', () => {
   it('lets an admin reopen a queue whose admission was closed for today', async () => {
     const q = await setup();
     await transitionQueue(world.deps, await actor('hal'), q.id, 'open');
-    await closeAdmission(world.deps, await actor('hal'), q.id);
+    await closeForToday(q.id);
     const reopened = await reopenQueue(world.deps, await actor('ana'), q.id);
     expect(reopened).toMatchObject({ status: 'open' });
     expect(reopened.admissionClosedOn).toBeUndefined();
     expect((await world.deps.queues.getQueue(q.id))?.admissionClosedOn).toBeUndefined();
     // Start (/open) by an admin on a closed-for-today queue is the same reopen.
-    await closeAdmission(world.deps, await actor('hal'), q.id);
+    await closeForToday(q.id);
     expect((await transitionQueue(world.deps, await actor('ana'), q.id, 'open')).status).toBe('open');
   });
 
@@ -300,13 +307,13 @@ describe('service timing and summary permissions', () => {
   });
 });
 
-describe('daily admission close', () => {
+// "Close admission" was removed from the app; queues already closed for today must still behave.
+describe('queue closed for today (legacy)', () => {
   it('blocks new joins and reopening while allowing existing tickets to finish', async () => {
     const q = await setup();
     await transitionQueue(world.deps, await actor('hal'), q.id, 'open');
     const { entry } = await joinQueue(world.deps, await actor('cam'), q.id);
-    await expectError(closeAdmission(world.deps, await actor('hil'), q.id), 403, 'FORBIDDEN');
-    await closeAdmission(world.deps, await actor('hal'), q.id);
+    await closeForToday(q.id);
     expect((await world.deps.queues.getEntry(entry.id))?.status).toBe('waiting');
     await expectError(joinQueue(world.deps, await actor('cy'), q.id), 409, 'ADMISSION_CLOSED');
     await expectError(transitionQueue(world.deps, await actor('hal'), q.id, 'open'), 403, 'REOPEN_ADMIN_ONLY');

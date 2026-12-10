@@ -21,7 +21,6 @@ for (const width of [320, 390, 768, 1440]) {
         requests.push(path);
         if (path.endsWith('/start')) entry.serviceStartedAt = '2026-12-03T17:00:00Z';
         if (path.endsWith('/complete')) called = [];
-        if (path.endsWith('/close-admission')) { queue.status = 'paused'; queue.admissionClosedOn = '2026-12-03'; }
         await route.fulfill({ json: { entry, queue } });
       } else if (path.endsWith('/daily-summaries')) {
         await route.fulfill({ json: { summaries: [{ businessDate: '2026-12-03', estimateSourceDate: '2026-12-02', timedServiceCount: 0 }] } });
@@ -37,13 +36,7 @@ for (const width of [320, 390, 768, 1440]) {
     await page.clock.setFixedTime(new Date('2026-12-03T17:05:00Z'));
     await page.reload();
     await expect(page.getByRole('timer')).toHaveText('5:00');
-    await page.getByRole('button', { name: 'Close admission', exact: true }).click();
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    expect(requests.some(p => p.endsWith('/close-admission'))).toBe(false);
-    await page.getByRole('button', { name: 'Close admission', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Close admission', exact: true }).click();
-    await expect(page.getByText('Admission closed for today', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Close admission', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Complete', exact: true }).click();
     await expect(page.getByText('No customers at the counter.')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

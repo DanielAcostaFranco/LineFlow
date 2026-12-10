@@ -28,7 +28,7 @@ Freeze `openingEstimateSeconds` and `estimateSourceDate` for that date. Until th
 
 The real `/host/dashboard` and `/host/queues/[id]` pages now use these APIs. Host controls record start/completion timestamps and reload saved data after every action and every 15 seconds. The demo remains separately backed by sessionStorage. No metrics charts are added.
 
-`POST /api/queues/:queueId/close-admission` pauses new joins for the local business date and preserves waiting/called tickets. Assigned hosts may finish the line and start admission the following day. The admin permanent-close endpoint remains separate. Automatic scheduled cutoff is still only in the demo; production queue records do not yet contain business closing hours.
+The "Close admission" control and its `POST /api/queues/:queueId/close-admission` endpoint were removed; hosts use Pause to stop new joins. Queues that were already closed for today still behave as before (an admin can reopen them; they start normally the next day). The admin permanent-close endpoint remains separate. Automatic scheduled cutoff is still only in the demo; production queue records do not yet contain business closing hours.
 
 ## Operational limits
 

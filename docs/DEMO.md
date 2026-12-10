@@ -50,7 +50,7 @@ Standing in a physical line wastes time and tells you nothing: how long, how man
    - Endpoint: `POST /api/entries/:id/complete`
 4. Mention:
    - **Remove** (no-show or skipped).
-   - **Pause** (people keep their place) and **Close admission** (no new people for the rest of the day).
+   - **Pause** (no new people can join; everyone in line keeps their place).
    - The **estimated service time**, which is learned from real services.
 
 ## 5. Feedback (1.5 min) · Customer → Admin

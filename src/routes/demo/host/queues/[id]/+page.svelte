@@ -22,7 +22,6 @@
   let online = $state(true);
   let failNextSave = $state(false);
   let retryAction = $state<HostAction | null>(null);
-  let closeDialog: ConfirmDialog;
   let skipDialog: ConfirmDialog;
   let skipTicket = $state('');
 
@@ -82,7 +81,7 @@
   </header>
   {#if !online}<p role="alert" class="mt-4 rounded-control border border-line bg-sage p-3">You’re offline. Timers continue; reconnect to save changes.</p>{/if}
   {#if error}<div role="alert" class="mt-4 rounded-control border border-red-200 bg-red-50 p-3 text-red-800">{error}
-    {#if retryAction}<Button variant="secondary" class="mt-2" disabled={busy || !online} onclick={() => retryAction?.type === 'closed' ? closeDialog.open() : retryAction && act(retryAction)}>Retry</Button>{/if}
+    {#if retryAction}<Button variant="secondary" class="mt-2" disabled={busy || !online} onclick={() => retryAction && act(retryAction)}>Retry</Button>{/if}
   </div>{/if}
 
   <div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
@@ -123,7 +122,6 @@
         <div class="mt-3 flex flex-wrap gap-2">
           <Button variant="secondary" disabled={busy || !online || detail.queue.status === 'open' || admissionEnded} onclick={() => act({ type: 'open' })}>Start</Button>
           <Button variant="secondary" disabled={busy || !online || detail.queue.status !== 'open'} onclick={() => act({ type: 'paused' })}>Pause</Button>
-          <Button variant="secondary" disabled={busy || !online || detail.queue.status === 'closed'} onclick={() => closeDialog.open()}>Close</Button>
         </div>
         <p class="mt-3 text-sm text-muted">{admissionEnded ? 'Admission has ended for today.' : detail.queue.status === 'paused' ? 'New joins are paused. Resume with Start.' : detail.queue.status === 'closed' ? 'Start when you’re ready to accept customers.' : 'Accepting new customers.'}</p>
       </section>
@@ -160,5 +158,4 @@
     </aside>
   </div>
 {/if}
-<ConfirmDialog bind:this={closeDialog} title="Close admission for today?" message="No new customers can join today. Everyone already in line keeps their ticket and can still be served." confirmLabel="Close queue" onconfirm={() => act({ type: 'closed' })} />
 <ConfirmDialog bind:this={skipDialog} title="Skip this person?" message="They will lose their turn. This service will not count toward the average." confirmLabel="Skip" onconfirm={() => act({ type: 'skip', ticket: skipTicket })} />
