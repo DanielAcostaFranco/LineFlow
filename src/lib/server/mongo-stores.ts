@@ -75,7 +75,7 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
   const EXIT_FIELDS = ['calledAt', 'skippedAt', 'noShowAt', 'leftAt', 'closedAt', 'completedAt'] as const;
 
   // Business days (in the queue's timezone) that have visits joined before `before`.
-  async function visitDaysBefore(queueId: string, timezone: string, before: string, session: ClientSession) {
+  async function visitDaysBefore(queueId: string, timezone: string, before: string, session?: ClientSession) {
     const days = await entries.aggregate<{ _id: string | null }>([
       { $match: { queueId, joinedAt: { $lt: before } } },
       { $group: { _id: { $dateToString: { date: { $convert: { input: '$joinedAt', to: 'date', onError: null, onNull: null } }, format: '%Y-%m-%d', timezone } } } }
@@ -88,11 +88,24 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
   // Only the days that can still change (today, drafts, missing days) are rebuilt: finalized
   // days are kept as stored, so the work follows recent activity instead of the whole history.
   async function reconcile(queueId: string, change?: (session: ClientSession) => Promise<void>, { allDays = false } = {}) {
+    // Reads (page loads and the 5-second refreshes) must not lock the queue: many phones refreshing
+    // at once made the locking transactions collide and retry, freezing the queue. A read rebuilds
+    // the open days from a plain snapshot and saves them; rebuilding is idempotent, so concurrent
+    // readers write the same summaries. Changes still lock the queue inside a transaction.
+    if (!change) return rebuild(queueId, undefined, allDays);
     return db.client.withSession(async session => session.withTransaction(async () => {
       const locked = await queues.updateOne({ _id: queueId }, { $inc: { summaryRevision: 1 } }, { session });
       if (!locked.matchedCount) throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
-      if (change) await change(session);
-      const queue = fromDoc<QueueRecord>(await queues.findOne({ _id: queueId }, { session }))!;
+      await change(session);
+      return rebuild(queueId, session, allDays);
+    }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } }));
+  }
+
+  async function rebuild(queueId: string, session: ClientSession | undefined, allDays: boolean) {
+    {
+      const stored0 = await queues.findOne({ _id: queueId }, { session });
+      if (!stored0) throw new QueueError(404, 'QUEUE_NOT_FOUND', 'Queue not found.');
+      const queue = fromDoc<QueueRecord>(stored0)!;
       const timestamp = Date.now();
       const today = businessDate(timestamp, queue.timezone);
       const dayStart = (day: string) => new Date(businessDayStart(day, queue.timezone)).toISOString();
@@ -120,7 +133,7 @@ export function createMongoQueueRepository(db: Db): QueueRepository {
       await summaries.bulkWrite(daily.map(summary => ({ replaceOne: { filter: { _id: summary._id }, replacement: summary, upsert: true } })), { session });
       const kept = from ? previous.filter(s => s.businessDate < from).sort((a, b) => a.businessDate.localeCompare(b.businessDate)) : [];
       return { daily: allDays ? [...kept, ...daily] : daily, minutes: estimateFromSummaries(queue, visits, daily, timestamp) };
-    }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } }));
+    }
   }
 
   return {
